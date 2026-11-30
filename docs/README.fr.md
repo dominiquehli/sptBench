@@ -1,6 +1,6 @@
 # sptBench — Swarm Prediction Tensors
 
-[中文](README.zh-CN.md) · Français · [English](README.md)
+[English](README.md) · Français · [中文](README.zh-CN.md)
 
 sptBench compare des prévisions de séries temporelles en faisant varier les groupes de pairs, les fenêtres temporelles, les jeux de variables, les architectures et les essais aléatoires. Le mode public `basic` entraîne des modèles GRU et TCN et retient un modèle pour chaque cible. Les tâches boursières suivent le calendrier des séances.
 

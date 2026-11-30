@@ -1,6 +1,6 @@
 # sptBench — Swarm Prediction Tensors
 
-中文 · [Français](README.fr.md) · [English](README.md)
+[English](README.md) · [Français](README.fr.md) · 中文
 
 sptBench 用于比较不同同伴分组、历史窗口、特征组合、模型架构和随机试验下的时间序列预测结果。公开版的 `basic` 模式训练 GRU 和 TCN 候选模型，按预测目标分别优选。股票任务按交易日历对齐数据。
 
