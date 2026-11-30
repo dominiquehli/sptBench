@@ -1,0 +1,65 @@
+{
+  ":domain": "stock",
+  ":field": "cac40",
+  ":level": "day",
+  ":mode": "basic",
+  ":pool": "work/data/stock/cac40/pool/_day_csv",
+  ":pool_index": "work/data/stock/cac40/pool/__index__.txt",
+  ":root": "work/targets/euronext_cac40_day",
+  "__xtrain_samples": 500,
+  "__xtrain_tail": 50,
+  "__xtrain_epochs_cold": 24,
+  "__xtrain_epochs_warm": 24,
+  "__xtrain_epochs_cold_patience": 6,
+  "__xtrain_epochs_warm_patience": 3,
+  "__xtrain_random_round": 16,
+  "CLUSTERS": [
+    0
+  ],
+  "FEATURES_ALL": [
+    "Close_->_Open",
+    "Close_->_Close",
+    "Close_->_High",
+    "Close_->_Low",
+    "Volume_->_Volume",
+    "Open",
+    "Close",
+    "High",
+    "Low",
+    "Volume"
+  ],
+  "FEATURES": {
+    "BASE": [
+      "Open",
+      "Close",
+      "High",
+      "Low",
+      "Volume"
+    ],
+    "CHANGE": [
+      "Close_->_Open",
+      "Close_->_Close",
+      "Close_->_High",
+      "Close_->_Low",
+      "Volume_->_Volume",
+      "Open",
+      "Close",
+      "High",
+      "Low",
+      "Volume"
+    ]
+  },
+  "STEPS": [
+    1
+  ],
+  "TARGETS": [
+    "Open",
+    "Close",
+    "High",
+    "Low"
+  ],
+  "WINDOWS": [
+    3,
+    5
+  ]
+}

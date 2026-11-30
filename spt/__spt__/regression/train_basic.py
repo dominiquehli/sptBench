@@ -1,0 +1,246 @@
+import importlib
+import json
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+import torch
+from torch import nn
+from torch.utils.data import DataLoader, TensorDataset
+
+import spt.task.xfunc
+from spt.__spt__.regression._train import __set_seed, __train_epochs, __train_incremental
+from spt.__spt__.regression._train_target_basic import train_target
+from spt.task.cfg import (
+    __mode,
+    __threads,
+)
+from spt.task.path import (
+    get_dataset_data_file,
+    get_dataset_meta_file,
+)
+from spt.task.regression import CLUSTERS, FEATURES, TARGETS, WINDOWS
+from spt.task.regression import (
+    __xtrain_batch,
+    __xtrain_evaluation,
+    __xtrain_epochs_warm,
+    __xtrain_epochs_warm_loss_delta,
+    __xtrain_epochs_warm_patience,
+    __xtrain_learning_rate,
+    __xtrain_loss_function,
+    __xtrain_loss_function_param,
+    __xtrain_normalizer,
+    __xtrain_random_seed,
+    __xtrain_pseudo_label,
+)
+
+
+def __process_cluster_window(args):
+    # ------------------------
+    # ------------------------
+    symbol, step, cluster, window, tag, meta, tensor_step = args
+    print(f'    --> {symbol}: step={step} cluster={cluster} window={window} tag={tag}')
+
+    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+
+    tensor_data = tensor_step[cluster][f'w{window}'][tag]
+
+    train_X = tensor_data['train_X'].float()
+    train_y = tensor_data['train_y'].float()
+    test_X = tensor_data['test_X'].float()
+    test_y = tensor_data['test_y'].float()
+
+    best_models, best_names, best_mses, best_preds, actls, best_trials = train_target(
+        train_X, train_y, test_X, test_y, device
+    )
+
+    for target in TARGETS:
+        print(f'    --> {symbol}: '
+              f'target={target} step={step} window={window} cluster={cluster} tag={tag} '
+              f'model={best_names[target]} measure={best_mses[target]} trial={best_trials[target]} <--')
+
+    return (
+        cluster,
+        window,
+        tag,
+        best_models,
+        best_names,
+        best_mses,
+        best_preds,
+        actls,
+        best_trials
+    )
+
+
+def train_basic(symbol: str, step: int):
+    # ------------------------
+    # ------------------------
+    meta = json.load(open(get_dataset_meta_file(symbol), 'r', encoding='utf-8'))
+    tensor_step = torch.load(get_dataset_data_file(symbol))[__mode][f's{step}']
+
+    max_values = meta['max_values']
+    min_values = meta['min_values']
+    means = meta['means']
+    scales = meta['scales']
+
+    global_best_models = {target: {
+        'cluster': '',
+        'model': None,
+        'mse': float('inf'),
+        'name': '',
+        'tag': '',
+        'window': 0,
+    } for target in TARGETS}
+
+    global_actls = {target: [] for target in TARGETS}
+    global_best_preds = {target: [] for target in TARGETS}
+    global_best_target_preds = {target: [] for target in TARGETS}
+
+    tasks = [(symbol, step, c, w, tag, meta, tensor_step)
+             for c in CLUSTERS for w in WINDOWS for tag in FEATURES]
+    if len(CLUSTERS) > 1:
+        threads = len(CLUSTERS) if not __threads else min(len(CLUSTERS) * len(WINDOWS), __threads)
+    else:
+        threads = len(WINDOWS) if not __threads else min(len(CLUSTERS) * len(WINDOWS), __threads)
+
+    if __xtrain_random_seed is not None:
+        # The random state of PyTorch is shared by training threads.
+        results = [__process_cluster_window(args) for args in tasks]
+    else:
+        with ThreadPoolExecutor(max_workers=threads) as executor:
+            results = list(executor.map(__process_cluster_window, tasks))
+
+    for (cluster, window, tag, best_models, best_names, best_mses, best_preds, actls, best_trials) in results:
+        for target in TARGETS:
+            mse = best_mses[target]
+            if mse < global_best_models[target]['mse']:
+                trial = best_trials[target]
+                seed = None if __xtrain_random_seed is None else __xtrain_random_seed + trial
+                global_best_models[target] = {
+                    'cluster': cluster,
+                    'model': best_models[target],
+                    'mse': mse,
+                    'name': best_names[target],
+                    'tag': tag,
+                    'window': window,
+                    'features': meta['features'][str(cluster)][tag],
+                    'trial': trial,
+                    'seed': seed,
+                    'pseudo_label': __xtrain_pseudo_label,
+                }
+                global_actls[target] = actls[target]
+                global_best_preds[target] = best_preds[target]
+
+    criterion = nn.HuberLoss(delta=__xtrain_loss_function_param) if __xtrain_loss_function == 'huber' \
+        else nn.MSELoss()
+    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+
+    eval_preds = {}
+    if __xtrain_evaluation:
+        # train_target keeps an independent copy of the warm weights for each target.
+        for idx, target in enumerate(TARGETS):
+            best = global_best_models[target]
+            tensor_data = tensor_step[best['cluster']][f"w{best['window']}"][best['tag']]
+            __set_seed(best['seed'])
+            preds, _ = __train_incremental(
+                best['model'],
+                torch.cat((tensor_data['train_X'], tensor_data['test_X'])).float(),
+                torch.cat((tensor_data['train_y'], tensor_data['test_y'])).float(),
+                tensor_data['eval_X'].float(), tensor_data['eval_y'].float(), device
+            )
+            eval_preds[target] = [row[idx] for row in preds]
+
+    for target in TARGETS:
+        best = global_best_models[target]
+        cluster = best['cluster']
+        window = best['window']
+        tag = best['tag']
+        model = best['model']
+        __set_seed(best['seed'])
+        model.to(device)
+
+        tensor_data = tensor_step[cluster][f'w{window}'][tag]
+
+        if __xtrain_pseudo_label:
+            train_X = tensor_data['train_X'].float()
+            train_y = tensor_data['train_y'].float()
+            test_X = tensor_data['test_X'].float()
+            test_y = tensor_data['test_y'].float()
+            X_rest = tensor_data['X_rest'].float()
+
+            X_hist = list(train_X) + list(test_X)
+            y_hist = list(train_y) + list(test_y)
+            if __xtrain_evaluation:
+                X_hist.extend(tensor_data['eval_X'].float())
+                y_hist.extend(tensor_data['eval_y'].float())
+
+            for i in range(len(X_rest)):
+                X_rest_i = X_rest[i].clone().detach().float()
+                model.eval()
+                model.flatten_parameters()
+                with torch.no_grad():
+                    y_rest_i = model(X_rest_i.unsqueeze(0).to(device)).cpu().view(-1)
+
+                X_hist.append(X_rest_i)
+                y_hist.append(y_rest_i)
+
+                loader = DataLoader(
+                    TensorDataset(torch.stack(X_hist), torch.stack(y_hist)),
+                    batch_size=__xtrain_batch,
+                    shuffle=True
+                )
+
+                optim = torch.optim.Adam(model.parameters(), lr=__xtrain_learning_rate)
+                model = __train_epochs(
+                    model,
+                    loader,
+                    criterion,
+                    optim,
+                    device,
+                    epochs=__xtrain_epochs_warm,
+                    loss_delta=__xtrain_epochs_warm_loss_delta,
+                    patience=__xtrain_epochs_warm_patience,
+                )
+
+        X_target = tensor_data['X_target'].float()
+        X_target_tensor = X_target.clone().detach().float().to(device)
+
+        model.eval()
+        model.flatten_parameters()
+        with torch.no_grad():
+            global_best_target_preds[target] = [
+                float(model(X_target_tensor).cpu().numpy()[0][TARGETS.index(target)])
+            ]
+
+    outputs = [global_best_preds, global_actls, global_best_target_preds]
+    evaluation = {}
+    if __xtrain_evaluation:
+        outputs.append(eval_preds)
+        # Score against original observations, including labels clipped by log1p.
+        evaluation = {'eval_actls': meta['eval_actuals'], 'eval_preds': eval_preds}
+    for target in TARGETS:
+        for values in outputs:
+            if __xtrain_normalizer == 'disable':
+                continue
+            elif __xtrain_normalizer == 'log1p':
+                values[target] = [float(np.expm1(p)) for p in values[target]]
+            elif __xtrain_normalizer == 'minmax':
+                if target in max_values:
+                    scale = (meta['minmax_ranges'][target] if __xtrain_evaluation
+                             else max_values[target] - min_values[target])
+                    values[target] = [float(p * scale + min_values[target]) for p in values[target]]
+            elif target in means:
+                values[target] = [float(p * scales[target] + means[target]) for p in values[target]]
+
+    __xfunc_domain = importlib.import_module(f'spt.__xfunc__.regression.{spt.task.cfg.__domain}')
+    __xfunc_domain_output = getattr(__xfunc_domain, spt.task.xfunc.__xfunc_domain_output)
+
+    __xfunc_domain_output(
+        symbol,
+        meta,
+        step,
+        global_actls,
+        global_best_preds,
+        global_best_models,
+        global_best_target_preds,
+        **evaluation,
+    )

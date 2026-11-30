@@ -1,0 +1,46 @@
+{
+  ":domain": "battery",
+  ":field": "uofm",
+  ":level": "point",
+  ":mode": "basic",
+  ":pool": "work/data/battery/UofM-cycling_c_a10/pool/_cycle_csv",
+  ":pool_index": "work/data/battery/UofM-cycling_c_a10/pool/__index__.txt",
+  ":root": "work/targets/UofM-cycling-c-a10-currentmA-auto",
+  "FEATURES": {
+    "V": [
+      "currentmA_->_voltageV",
+      "currentmA_->_dischargeCapacityAh",
+      "currentmA_->>>_dischargeCapacityAh",
+      "currentmA_->>_dischargeCapacityAh",
+      "currentmA_->>>>>_dischargeCapacityAh",
+      "currentmA_->>>>>_chargeCapacityAh",
+      "currentmA_->>>>_dischargeCapacityAh",
+      "currentmA_->_chargeCapacityAh"
+    ]
+  },
+  "FEATURES_ALL": [
+    "currentmA_->_voltageV",
+    "currentmA_->_dischargeCapacityAh",
+    "currentmA_->>>_dischargeCapacityAh",
+    "currentmA_->>_dischargeCapacityAh",
+    "currentmA_->>>>>_dischargeCapacityAh",
+    "currentmA_->>>>>_chargeCapacityAh",
+    "currentmA_->>>>_dischargeCapacityAh",
+    "currentmA_->_chargeCapacityAh",
+    "currentmA"
+  ],
+  "FEATURES_FFILL": [
+    "currentmA_->_voltageV",
+    "currentmA_->_dischargeCapacityAh",
+    "currentmA_->>>_dischargeCapacityAh",
+    "currentmA_->>_dischargeCapacityAh",
+    "currentmA_->>>>>_dischargeCapacityAh",
+    "currentmA_->>>>>_chargeCapacityAh",
+    "currentmA_->>>>_dischargeCapacityAh",
+    "currentmA_->_chargeCapacityAh",
+    "currentmA"
+  ],
+  "TARGETS": [
+    "currentmA"
+  ]
+}

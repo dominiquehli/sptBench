@@ -1,0 +1,36 @@
+{
+  ":branch": "battery/uofm/point",
+  ":source": "local",
+  "INDEX": "dataPoint",
+  "__xfunc_domain_dataset_load_data": "load_point_csv",
+  "__xfunc_domain_dataset_merge_data": "merge_data",
+  "__xfunc_domain_dataset_prepare": "prepare_dataset",
+  "__xfunc_domain_output": "output_point_predictions",
+  "__xfunc_global_measure": "mse",
+  "__xtrain_batch": 32,
+  "__xtrain_epochs_cold": 16,
+  "__xtrain_epochs_cold_loss_delta": 0.05,
+  "__xtrain_epochs_cold_patience": 6,
+  "__xtrain_epochs_warm": 4,
+  "__xtrain_epochs_warm_loss_delta": 0.05,
+  "__xtrain_epochs_warm_patience": 3,
+  "__xtrain_loss_function": "huber",
+  "__xtrain_loss_function_param": 1.0,
+  "__xtrain_learning_rate": 0.001,
+  "__xtrain_normalizer": "standard",
+  "__xtrain_random_round": 3,
+  "__xtrain_samples": 500,
+  "__xtrain_tail": 100,
+  "__xtrain_random_seed": 24,
+  "__xtrain_pseudo_label": true,
+  "CLUSTERS": [
+    0
+  ],
+  "WINDOWS": [
+    10
+  ],
+  "STEPS": [
+    1
+  ],
+  "FEATURES_ZFILL": []
+}

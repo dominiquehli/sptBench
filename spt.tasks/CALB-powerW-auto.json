@@ -1,0 +1,34 @@
+{
+  ":domain": "battery",
+  ":field": "calb",
+  ":level": "point",
+  ":mode": "basic",
+  ":pool": "work/data/battery/CALB/pool/_cycle_csv",
+  ":pool_index": "work/data/battery/CALB/pool/__index__.txt",
+  ":root": "work/targets/CALB-powerW-auto",
+  "FEATURES": {
+    "V": [
+      "currentA",
+      "dischargeCapacityAh",
+      "currentA_->_temp1C",
+      "voltageV"
+    ]
+  },
+  "FEATURES_ALL": [
+    "currentA",
+    "dischargeCapacityAh",
+    "currentA_->_temp1C",
+    "voltageV",
+    "powerW"
+  ],
+  "FEATURES_FFILL": [
+    "currentA",
+    "dischargeCapacityAh",
+    "currentA_->_temp1C",
+    "voltageV",
+    "powerW"
+  ],
+  "TARGETS": [
+    "powerW"
+  ]
+}
