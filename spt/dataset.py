@@ -42,7 +42,6 @@ def dataset_create(symbol: str):
             with open(get_cluster_file(symbol, cluster), 'w', encoding='utf-8') as f:
                 f.write(''.join(f'{key}\n' for key in clusters[cluster]))
 
-    # Load and align each sequence once for all candidate clusters
     symbols = list(dict.fromkeys(key for cluster in CLUSTERS for key in clusters[str(cluster)]))
     cluster_data = __xfunc_domain_dataset_load_data(symbol, symbols)
     cluster_meta, scaled_df = __xfunc_domain_dataset_merge_data(symbol, cluster_data)

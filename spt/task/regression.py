@@ -1,6 +1,3 @@
-# -------------------------------
-# Training configuration
-# -------------------------------
 
 from .cfg import __cfg, __mode
 
@@ -52,7 +49,6 @@ __xtrain_random_seed = __cfg.get('__xtrain_random_seed')
 
 __xtrain_pseudo_label = __cfg.get('__xtrain_pseudo_label', True)
 
-# Number of supervised samples reserved after Warm Training; zero disables evaluation.
 __xtrain_evaluation = __cfg.get('__xtrain_evaluation', 0)
 
 __xtrain_samples = __cfg.get('__xtrain_samples')
@@ -66,19 +62,16 @@ FEATURES_ALL = None if not __cfg.get('FEATURES_ALL') else __cfg['FEATURES_ALL']
 FEATURES_FFILL = None if not __cfg.get('FEATURES_FFILL') else __cfg['FEATURES_FFILL']
 FEATURES_ZFILL = None if not __cfg.get('FEATURES_ZFILL') else __cfg['FEATURES_ZFILL']
 INTERVAL = None if not __cfg.get('INTERVAL') else __cfg['INTERVAL']
-INDEX = __cfg.get('INDEX', 'Key')
+_INDEX = __cfg.get('_INDEX', 'Key')
 STEPS = None if not __cfg.get('STEPS') else __cfg['STEPS']
 TARGETS = None if not __cfg.get('TARGETS') else __cfg['TARGETS']
 WINDOWS = None if not __cfg.get('WINDOWS') else __cfg['WINDOWS']
 
 
-# -------------------------------
-# Feature configuration validation
-# -------------------------------
 
 def __check_features():
-    if not isinstance(INDEX, str) or not INDEX.strip():
-        raise ValueError('INDEX must be a non-empty column name')
+    if not isinstance(_INDEX, str) or not _INDEX.strip():
+        raise ValueError('_INDEX must be a non-empty column name')
     if not isinstance(FEATURES_ALL, list) or not FEATURES_ALL:
         raise ValueError('FEATURES_ALL must be a non-empty list')
     if any(not isinstance(feature, str) or not feature for feature in FEATURES_ALL):
@@ -117,9 +110,6 @@ def __check_features():
 __check_features()
 
 
-# -------------------------------
-# Sample configuration validation
-# -------------------------------
 
 def __check_samples():
     if type(__xtrain_pseudo_label) is not bool:

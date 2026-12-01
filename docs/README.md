@@ -2,11 +2,110 @@
 
 English · [Français](README.fr.md) · [中文](README.zh-CN.md)
 
-sptBench compares time-series forecasts across peer groups, input windows, feature sets, model architectures and random trials. The public `basic` mode trains GRU and TCN candidates and selects a winner for each target. The stock tasks use an ordered trading calendar.
+**A declarative, modular research framework for time series forecasting and comparative learning experiments.**
 
-## Set up a CPU run
+sptBench was developed to facilitate systematic experiments with time series learning methods without repeatedly rewriting the data preparation, training and evaluation pipeline. Experiments are specified through JSON task configurations, allowing different input features, historical windows, groups of related time series, model architectures and random initializations to be investigated within a common framework.
 
-Run the following commands from the repository root in a Linux shell. The reference environment is Linux x86-64 with CPython 3.13.18. The six training dependencies are pinned in [requirements.txt](../requirements.txt). The reference run used PyTorch 2.8.0+cu129 with CUDA devices hidden.
+The current implementation focuses on numerical regression, incremental learning and target-wise model selection. Financial and battery time series illustrate how the same learning infrastructure can be applied to different domains. sptBench also provides a foundation for research on temporal representations and collaborative learning.
+
+## Main features
+
+- **Declarative experiments:** domain defaults, named feature subsets and task-specific parameters define the experimental space.
+- **Modular architecture:** domain-specific data preparation and output processing are separated from reusable model implementations and training routines.
+- **Flexible inputs and outputs:** multivariate inputs, single- or multi-output regression, multiple historical window lengths and candidate groups of related series.
+- **Systematic model comparison:** GRU and TCN candidates, configurable random trials and selection of the best-performing candidate for each target.
+- **Incremental learning:** initial training followed by chronological prediction, observation and model updates.
+- **Independent prequential evaluation:** a separate evaluation interval after model selection, with continued incremental learning.
+- **Reproducible experiments:** configurable random seeds, integer time indices, sample metadata, model checkpoints and numerical results saved without display rounding.
+
+## Architecture and learning workflow
+
+```mermaid
+flowchart TD
+    A[Domain data] --> C[Dataset construction]
+    B[JSON task configuration] --> C
+    C --> D[Candidate model space]
+    D --> E[Cold training]
+    E --> F[Warm training for all candidates]
+    F --> G[Target-wise model selection]
+    G --> H{Independent evaluation enabled?}
+    H -- Yes --> I[Incremental evaluation of selected models]
+    H -- No --> J[Optional pseudo-label training]
+    I --> J
+    J --> K[Final prediction]
+    G --> L[Selection results]
+    I --> M[Evaluation results]
+    K --> N[Predictions and checkpoints]
+```
+
+For each forecast horizon, the candidate space combines groups of related series, window lengths, feature schemas, registered model configurations and random trials. Each candidate is trained independently, possibly with several regression outputs. Selection is then performed separately for each prediction target using its configured error measure. Consequently, different targets can use different selected models.
+
+The common pipeline uses fixed-length input tensors of shape `(batch, window, features)` and produces regression outputs of shape `(batch, targets)`. The model registry currently includes GRU and TCN; additional architectures can be integrated through the model factory.
+
+### Time indices
+
+The common pipeline uses ordered integer time indices. Their meaning is defined by the data domain: `YYYYMMDD` for daily financial observations, or a record index for the battery example. This separates sample alignment and ordering from calendar or physical-time interpretation.
+
+`WINDOWS` describes the historical input length and `STEPS` the forecast offset on the corresponding time axis. A one-record-ahead forecast is not necessarily a forecast at a fixed physical-time interval.
+
+## Task configuration
+
+Task files are located in `spt.tasks/`. Configuration is inherited in the following order, with later levels overriding earlier ones:
+
+```text
+Domain / field / level defaults → Mode defaults → Task JSON
+```
+
+Each key is overridden as a whole; lists and dictionaries are not recursively merged. `FEATURES_ALL` explicitly defines the available feature space, whereas `FEATURES` defines the experimental input subsets. Prediction targets are independent of the selected input subset; in the current regression pipeline, the target variables must be defined in `FEATURES_ALL`.
+
+| Setting | Meaning |
+| --- | --- |
+| `FEATURES_ALL` | Complete feature space of the effective task |
+| `FEATURES` | Named input feature subsets (schemas) |
+| `TARGETS` | Numerical variables to predict |
+| `CLUSTERS` | Candidate groups of related time series; `0` uses the target series alone |
+| `WINDOWS` | Candidate historical window lengths |
+| `STEPS` | Forecast offsets |
+| `__xtrain_random_round` | Number of random initialization trials per candidate configuration |
+| `__xtrain_random_seed` | Base random seed (`24` by default for stock tasks); trial seed = base seed + trial index |
+| `__xtrain_samples` | Maximum number of historical time positions used for dataset construction |
+| `__xtrain_tail` | Number of labeled samples reserved for Warm training and selection |
+| `__xtrain_evaluation` | Number of labeled samples reserved for independent evaluation (`0` disables it) |
+| `__xtrain_pseudo_label` | Enables or disables the optional final pseudo-label training stage |
+
+Normalization (`__xtrain_normalizer`) and training loss (`__xtrain_loss_function`) are also configurable. The normalization choices are standardization (`standard` or `default`), `minmax`, `log1p` and `disable`; the regression loss choices are `mse` and `huber`.
+
+## Experimental evaluation
+
+sptBench distinguishes model selection from the evaluation of selected models. An experiment with independent evaluation enabled has three consecutive labeled intervals:
+
+| Stage | Models involved | Purpose |
+| --- | --- | --- |
+| Cold | All candidates | Initial supervised training |
+| Warm | All candidates | Predict, observe and update; estimate errors for target-wise selection |
+| Evaluation | Selected models only | Predict, observe and update; assess performance on subsequent observations |
+
+The selected model identity remains fixed during Evaluation, but its parameters continue to evolve. The same incremental training mechanism is used in Warm and Evaluation. This is **prequential evaluation**, not evaluation with frozen parameters.
+
+For independent evaluation, selection of related series (where applicable) and normalization fitting use information available at the first Warm prediction origin. Only observed target values serve as supervised labels; input filling is separate from target availability. Independent evaluation currently requires `STEPS = [1]`.
+
+For example, with 40 complete usable time positions, a window of five observations and a forecast offset of one, the following settings produce 21 Cold, 6 Warm and 8 Evaluation samples:
+
+```json
+{
+  "__xtrain_samples": 40,
+  "__xtrain_tail": 6,
+  "__xtrain_evaluation": 8,
+  "WINDOWS": [5],
+  "STEPS": [1]
+}
+```
+
+These fields can override the corresponding settings in an existing task. When `__xtrain_evaluation` is zero or absent, the prediction workflow runs without the independent evaluation interval. Optional pseudo-label training and final prediction follow the last supervised stage.
+
+## Installation and usage
+
+Run the following commands from the repository root. The reference environment is Linux x86-64 with CPython 3.13.18. Dependency versions are specified in `requirements.txt`.
 
 ```bash
 python3.13 -m venv ../sptbench-venv
@@ -14,67 +113,91 @@ python3.13 -m venv ../sptbench-venv
 python -m pip install -r requirements.txt
 ```
 
-```bash
-export CUDA_VISIBLE_DEVICES="" SPT_GPU=false MPLBACKEND=Agg
-export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+A CUDA-capable GPU is expected by default. For GPU execution, install a compatible NVIDIA driver and ensure that PyTorch can access CUDA.
+
+The common command-line interface is:
+
+```text
+python spt-train.py TASK INDEX SYMBOL
 ```
 
-## Run a stock task with local data
+`TASK` identifies a JSON file in `spt.tasks/` without its extension; `INDEX` specifies the temporal cutoff; `SYMBOL` identifies the series or data object.
 
-The CLI takes a task name, an integer prediction index and a symbol. For the [CAC40 lite task](../spt.tasks/cac40-lite.json), place the trading calendar in `work/data/stock/cac40/pool/__date__.txt` (one trading date per line) and the symbol data in `_day_csv/AIR.PA.csv` under that directory. The CSV header is `Date,Open,Close,High,Low,Volume`. Daily dates use `YYYYMMDD`. The loader also accepts legacy `YYYY-MM-DD` input. The stock day defaults set the input column `INDEX` to `Date`. A task can override this column name. The CLI index is the integer cutoff value. The lite task uses the target symbol alone. Peer-group tasks also read `__index__.txt` (one symbol per line) and peer CSVs.
+To run on CPU, prefix the command with `CUDA_VISIBLE_DEVICES="" SPT_GPU=false`. The first setting hides GPUs and the second disables the startup CUDA requirement.
 
-```bash
-python spt-train.py cac40-lite 20261125 AIR.PA
-```
+## Application examples
 
-The example uses the CPU environment above. For a GPU run, start a fresh shell, activate an environment with CUDA-enabled PyTorch, and make the GPU visible. Record the device, library versions, task JSON, inherited defaults, input data and calendar alongside the results. The stock base seed is 24 and each trial uses the base seed plus its zero-based trial index. Compare seeded runs on the same software and hardware.
+### Battery voltage forecasting (UofM)
 
-## Battery point forecasts
+This example uses the *UofM Pouch Cell Voltage and Expansion Cyclic Aging Dataset* (Mohtat, Siegel, Stefanopoulou and Lee, 2021; CC BY 4.0). Download `data.zip` from the [University of Michigan Deep Blue Data repository](https://deepblue.lib.umich.edu/data/concern/data_sets/5d86p0488) ([dataset DOI](https://doi.org/10.7302/7tw1-kc35)). If you download the full `5d86p0488.zip` archive, first extract the nested `data.zip`.
 
-The migrated tasks cover CALB (5 task files) and UofM cycling (6). Each run forecasts one cell at integer sampling positions. Place the cell CSV at `<:pool>/<symbol>.csv` using the pool in the chosen task. The [CALB](../spt.tasks/__domain__/battery/calb/point.json) and [UofM](../spt.tasks/__domain__/battery/uofm/point.json) defaults set `INDEX` to `dataPoint`. Keep the input units supplied by each dataset, for example `currentA` and `currentmA`.
-
-```bash
-python spt-train.py CALB-dischargeCapacityAh-auto 47000 B247
-```
-
-The CLI example uses your local CALB pool. Tasks with `_c` or `_c_a10` in their pool path expect the corresponding preprocessed files. The imported feature lists are fixed. `A_->_B` uses B at the current point divided by A one point earlier, minus one. Each extra `>` adds one lag. The forecast origin is the last observed point at or before the cutoff. Battery result filenames use `p1` for a one-point horizon. Use features chosen independently of the evaluation period for a new research comparison.
-
-## Configure independent evaluation
-
-Settings are loaded in order from the domain/level defaults, the mode defaults and the task JSON. Later values replace earlier values in full, including lists and dictionaries. Method names are case-insensitive. An unknown name, an empty string or a value of the wrong type raises a configuration error before training.
-
-| Setting | Accepted values | Effective default when absent from all levels or set to JSON `null` |
-| --- | --- | --- |
-| `__xtrain_normalizer` | `default` or `standard` (standardization), `minmax`, `log1p`, `disable` | Standardization |
-| `__xtrain_loss_function` | `mse`, `huber` | Mean squared error |
-
-Independent evaluation is disabled by default (`__xtrain_evaluation = 0`). To enable it, copy `spt.tasks/cac40-lite.json` to `spt.tasks/cac40-eval.json` and set these top-level fields in the copy, keeping the other fields.
-
-```json
-{
-  ":root": "work/targets/cac40-eval",
-  "__xtrain_samples": 240,
-  "__xtrain_tail": 20,
-  "__xtrain_evaluation": 40,
-  "WINDOWS": [5],
-  "STEPS": [1]
-}
-```
+From the repository root, extract the original CSV for cell `01`, replacing the archive path with your local path:
 
 ```bash
-python spt-train.py cac40-eval 20261125 AIR.PA
+mkdir -p work/data/battery/UofM
+unzip /path/to/data.zip data/01/cycling_wExpansion.csv -d work/data/battery/UofM
+python spt-train.py uofm-voltage 1000 01
 ```
 
-With 240 complete aligned time positions, this gives **175 Cold, 20 Warm and 40 Evaluation samples**. Only observed target values count as labels. With evaluation enabled, peer selection and scaler fitting use information available at the first Warm prediction origin. Warm predictions determine the winners. For each successive evaluation sample, the winner predicts, observes the label and updates its weights. Winner selection stays fixed. Optional pseudo-label training and final prediction follow. When OHLC adjustment is configured, it uses Warm scores to adjust evaluation predictions before TMAE is computed. Independent evaluation currently requires `STEPS = [1]`.
+The task `spt.tasks/uofm-voltage.json` predicts the next `Voltage [V]` from the history of `Current [mA]` and `Voltage [V]`. Records are indexed from zero in their original order. At cutoff 1000, the input window spans records 991–1000 and the forecast concerns record 1001. The source `Time [s]` column expresses elapsed seconds; successive records may be separated by unequal time intervals.
 
-## Read the results
+The example reserves 40 labeled records for independent evaluation. Results are written under `work/targets/uofm-voltage/01/1000/`.
 
-For the evaluation example, inspect `work/targets/cac40-eval/AIR.PA/20261125/`. Use a separate output root for each experiment to keep runs distinguishable.
+### Financial OHLC forecasting
 
-| Path under the run directory | Contents |
+The task `spt.tasks/ohlc.json` predicts financial time series from a local CSV. For this example, the expected data layout is:
+
+```text
+work/data/stock/ohlc/pool/
+├── __date__.txt
+└── _day_csv/
+    └── sample.csv
+```
+
+The calendar contains one `YYYYMMDD` date per line. The CSV contains `Date,Open,Close,High,Low,Volume`, with dates in the same integer format. Place the corresponding example data at these paths before running:
+
+```bash
+python spt-train.py ohlc 20250530 sample
+```
+
+For independent evaluation, copy `spt.tasks/ohlc.json` to `spt.tasks/ohlc-eval.json`, apply the three-stage settings shown above and set `":root": "work/targets/ohlc-eval"` in the copy. Then run:
+
+```bash
+python spt-train.py ohlc-eval 20250530 sample
+```
+
+For OHLC outputs, optional domain-specific post-processing enforces the price-order constraints. When independent evaluation is enabled, this adjustment uses the scores obtained during Warm selection rather than errors from the Evaluation interval.
+
+## Results and reproducibility
+
+| Output under the run directory | Content |
 | --- | --- |
-| `datasets/` | Tensors and JSON metadata, including feature order, time keys, prediction origins and scaler fit boundary |
-| `models_basic/*_d1_m_basic.csv`, `*_d1_error_basic.csv` | Warm selection-period predictions and per-target trimmed mean absolute error (TMAE) |
-| `models_basic/*_d1_eval_basic.csv`, `*_d1_eval_error_basic.csv` | Independent evaluation predictions with observed values and integer time keys, and per-target TMAE |
-| `models_basic/*.pt`, `*.json` | Per-target final weights and checkpoint metadata, including the winning trial and seed |
-| `results_basic/*_d1_p_basic.csv` | Final forecast. Rerunning the same task appends a row |
+| `datasets/` | Input/target tensors and metadata, including feature order, time keys, prediction origins and normalization fit boundary |
+| `models*/*_m_*.csv`, `models*/*_error_*.csv` | Warm-period predictions and per-target error summary |
+| `models*/*_eval_*.csv` | Independent evaluation predictions, observed values and per-target error summary |
+| `models*/*.pt`, `models*/*.json` | Selected models' final weights and metadata, including trial and seed |
+| `results*/*_p_*.csv` | Final prediction and its temporal origin; repeated runs may append rows |
+
+The OHLC example reports trimmed mean absolute error (TMAE) in the output summaries. This reporting metric is distinct from the configurable score used for model selection. Evaluation results concern the sequential predictions recorded before each corresponding model update; the final checkpoint contains the weights after the applicable training stages.
+
+Keep the effective task configuration, input data, relevant calendar, software versions, hardware and random seeds with each experiment. Compare seeded runs under the same software and hardware conditions. Use separate output roots for distinct experiments to keep their artifacts identifiable.
+
+Standalone regression tests follow the `sptBench-round*-test.py` convention. For example, from the repository root:
+
+```bash
+python sptBench-round9-test.py .
+```
+
+## Research directions
+
+The current public implementation is a numerical forecasting and comparative experimentation framework. Its next research directions are:
+
+- **Adaptive temporal representations:** investigate how different temporal organizations retain information and affect learning.
+- **Multi-view collaborative learning:** study how models using different representations can exchange complementary knowledge during training.
+- **Cross-target collaboration:** investigate interactions between numerical regression, directional classification and event prediction.
+
+These are research directions, distinct from the currently implemented regression pipeline and target-wise model selection. The goal is to investigate learning mechanisms through controlled experiments, using financial, battery and other time series as experimental domains rather than developing separate learning systems for each application.
+
+## Citation
+
+When referring to sptBench in research, identify the repository and the release or commit used for the experiments. Cite the original datasets separately.

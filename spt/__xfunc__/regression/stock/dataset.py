@@ -14,8 +14,6 @@ def load_data_day_csv(
 ) -> Dict[
     str, pd.DataFrame
 ]:
-    # ------------------------
-    # ------------------------
     data = {}
     trade_dates = get_trade_dates()
     end = trade_dates[-1]

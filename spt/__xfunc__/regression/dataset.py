@@ -14,7 +14,6 @@ from spt.task.regression import (
 
 
 def get_sample_split(symbol: str, label_valid: pd.Series):
-    # All candidates must have a cold history and the same trailing real labels.
     if __xtrain_samples is not None:
         label_valid = label_valid.iloc[-__xtrain_samples:]
     first = max(WINDOWS) + max(STEPS) - 1
@@ -32,9 +31,6 @@ def merge_data(symbol: str, data: Dict[str, pd.DataFrame]) -> Tuple[
     Dict[str, Any],
     pd.DataFrame,
 ]:
-    # ------------------------
-    # ------------------------
-    # Align all sequences to the target time axis
     all_keys = data[symbol].index
     feature_map = {
         key: {col: f'__target_{col}' if key == symbol else f'{key}_{col}' for col in df.columns}
@@ -47,7 +43,6 @@ def merge_data(symbol: str, data: Dict[str, pd.DataFrame]) -> Tuple[
     target_cols = [feature_map[symbol][target] for target in TARGETS]
     label_valid = observed[target_cols].notna().all(axis=1)
 
-    # Fill input features only, without modifying the original observations
     merged = observed.copy()
     for key, cols in feature_map.items():
         first = observed[list(cols.values())].first_valid_index()
@@ -60,7 +55,6 @@ def merge_data(symbol: str, data: Dict[str, pd.DataFrame]) -> Tuple[
                 merged[name] = merged[name].ffill()
         merged.loc[merged.index < first, list(cols.values())] = np.nan
 
-    # Use the common available history; never remove an interior time position
     valid = merged.notna().all(axis=1)
     merged = merged.loc[valid.idxmax():]
     if __xtrain_samples is not None:
@@ -71,7 +65,6 @@ def merge_data(symbol: str, data: Dict[str, pd.DataFrame]) -> Tuple[
 
     test_keys, eval_keys, fit_end = get_sample_split(symbol, label_valid)
 
-    # Estimate scaling parameters from actual observations available at the first prediction
     fit_part = observed.loc[:fit_end]
     if __xtrain_normalizer == 'disable':
         scaled = merged.astype(np.float32).copy()
@@ -112,7 +105,6 @@ def merge_data(symbol: str, data: Dict[str, pd.DataFrame]) -> Tuple[
         means = {col: scaler.mean_[merged.columns.get_loc(f'__target_{col}')] for col in TARGETS}
         scales = {col: scaler.scale_[merged.columns.get_loc(f'__target_{col}')] for col in TARGETS}
 
-    # Last input time key
     end = int(scaled.index[-1])
 
     meta = {
@@ -130,11 +122,9 @@ def merge_data(symbol: str, data: Dict[str, pd.DataFrame]) -> Tuple[
 
     if __xtrain_evaluation:
         meta['eval_keys'] = eval_keys
-        # Report the original observations at their source precision.
         meta['eval_actuals'] = {col: observed.loc[eval_keys, feature_map[symbol][col]].tolist()
                                 for col in TARGETS}
         if __xtrain_normalizer == 'minmax':
-            # MinMaxScaler uses a unit range for constant or near-constant features.
             meta['minmax_ranges'] = {col: 1 / scaler.scale_[merged.columns.get_loc(f'__target_{col}')]
                                      for col in TARGETS}
 
@@ -148,10 +138,8 @@ def prepare_dataset(
         window: int,
         label_keys: List[int],
 ):
-    # ------------------------
-    # ------------------------
     X, y = [], []
-    max_range = len(scaled_df) - window - step + 1  # Check index bound
+    max_range = len(scaled_df) - window - step + 1
     target_cols = [f'__target_{t}' for t in targets]
     feature_cols = [c for c in scaled_df.columns]
 
@@ -167,15 +155,13 @@ def prepare_dataset(
         keys['labels'].append(label_key)
         keys['origins'].append(int(scaled_df.index[i + window - 1]))
 
-    # Construct last STEP additional labeless incremental training samples
     X_rest = []
     for i in range(max_range, max_range + step):
-        if i + window > len(scaled_df):  # Bound check
+        if i + window > len(scaled_df):
             break
         X_rest.append(scaled_df[feature_cols].iloc[i:i + window].values)
         keys['rest_origins'].append(int(scaled_df.index[i + window - 1]))
 
-    # Construct the last window for predicting the target after STEP positions ahead
     X_target = scaled_df.iloc[-window:][feature_cols].values
 
     return (

@@ -15,7 +15,6 @@ class TCNBlock(nn.Module):
         self.downsample = nn.Conv1d(ch_in, ch_out, 1) if ch_in != ch_out else nn.Identity()
 
     def forward(self, x):
-        # x: (B, C, T)
         out = self.net(x)
         res = self.downsample(x)
         out = out[..., :x.size(-1)]
@@ -34,10 +33,9 @@ class TCN(nn.Module):
         self.fc = nn.Linear(num_channels[-1], output_size)
 
     def forward(self, x):
-        # x: (B, T, F) -> (B, F, T)
         x = x.transpose(1, 2)
         y = self.tcn(x)
-        y = y[..., -1]  # (B, C)
+        y = y[..., -1]
         return self.fc(y)
 
     def flatten_parameters(self):

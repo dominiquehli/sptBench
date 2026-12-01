@@ -8,7 +8,7 @@ from spt.__spt__.regression.io import save_errors_to_csv, save_model_checkpoint,
 from spt.__xfunc__.measure import tmae
 from spt.task.cfg import __mode
 from spt.task.path import get_model_dir, get_result_dir
-from spt.task.regression import INDEX, TARGETS
+from spt.task.regression import _INDEX, TARGETS
 from spt.task.regression import __xtrain_epochs_cold, __xtrain_epochs_warm, __xtrain_learning_rate
 
 
@@ -22,14 +22,14 @@ def output_point_predictions(symbol, meta, step, global_actls, global_best_preds
 
     for phase, metric, keys, actuals, predictions in phases:
         csv_path = os.path.join(model_dir, f'{prefix}_{phase}_{__mode}.csv')
-        save_predictions_to_csv(actuals, predictions, csv_path, TARGETS, key=INDEX, keys=keys)
+        save_predictions_to_csv(actuals, predictions, csv_path, TARGETS, key=_INDEX, keys=keys)
         errors = {t: tmae(actuals[t], predictions[t]) for t in TARGETS}
         save_errors_to_csv(errors, os.path.join(model_dir, f'{prefix}_{metric}_{__mode}.csv'), TARGETS)
         for target in TARGETS:
             fig, ax = plt.subplots()
             ax.plot(keys, actuals[target], label='Observed')
             ax.plot(keys, predictions[target], label='Predicted')
-            ax.set(xlabel=INDEX, ylabel=target, title='Warm selection' if phase == 'm' else 'Independent evaluation')
+            ax.set(xlabel=_INDEX, ylabel=target, title='Warm selection' if phase == 'm' else 'Independent evaluation')
             ax.xaxis.set_major_locator(MaxNLocator(integer=True))
             ax.legend()
             fig.tight_layout()
@@ -45,5 +45,5 @@ def output_point_predictions(symbol, meta, step, global_actls, global_best_preds
     final = {t: global_best_final_preds[t][0] for t in TARGETS}
     print(f'{symbol} point {meta["end"]} +{step}', final)
     csv_path = os.path.join(get_result_dir(symbol), f'{prefix}_p_{__mode}.csv')
-    pd.DataFrame([{INDEX: meta['end'], **final}]).to_csv(csv_path, mode='a', index=False,
+    pd.DataFrame([{_INDEX: meta['end'], **final}]).to_csv(csv_path, mode='a', index=False,
                                                          header=not os.path.exists(csv_path))

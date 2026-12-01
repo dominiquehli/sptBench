@@ -35,8 +35,6 @@ from spt.task.regression import (
 
 
 def __process_cluster_window(args):
-    # ------------------------
-    # ------------------------
     symbol, step, cluster, window, tag, meta, tensor_step = args
     print(f'    --> {symbol}: step={step} cluster={cluster} window={window} tag={tag}')
 
@@ -72,8 +70,6 @@ def __process_cluster_window(args):
 
 
 def train_basic(symbol: str, step: int):
-    # ------------------------
-    # ------------------------
     meta = json.load(open(get_dataset_meta_file(symbol), 'r', encoding='utf-8'))
     tensor_step = torch.load(get_dataset_data_file(symbol))[__mode][f's{step}']
 
@@ -103,7 +99,6 @@ def train_basic(symbol: str, step: int):
         threads = len(WINDOWS) if not __threads else min(len(CLUSTERS) * len(WINDOWS), __threads)
 
     if __xtrain_random_seed is not None:
-        # The random state of PyTorch is shared by training threads.
         results = [__process_cluster_window(args) for args in tasks]
     else:
         with ThreadPoolExecutor(max_workers=threads) as executor:
@@ -136,7 +131,6 @@ def train_basic(symbol: str, step: int):
 
     eval_preds = {}
     if __xtrain_evaluation:
-        # train_target keeps an independent copy of the warm weights for each target.
         for idx, target in enumerate(TARGETS):
             best = global_best_models[target]
             tensor_data = tensor_step[best['cluster']][f"w{best['window']}"][best['tag']]
@@ -215,7 +209,6 @@ def train_basic(symbol: str, step: int):
     evaluation = {}
     if __xtrain_evaluation:
         outputs.append(eval_preds)
-        # Score against original observations, including labels clipped by log1p.
         evaluation = {'eval_actls': meta['eval_actuals'], 'eval_preds': eval_preds}
     for target in TARGETS:
         for values in outputs:

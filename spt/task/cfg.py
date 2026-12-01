@@ -5,23 +5,13 @@ from typing import Dict
 
 from spt._index import parse_index
 
-# -------------------------------
-# SPT: Swarm Prediction Tensors
 SPT = 'Swarm Prediction Tensors'
-# -------------------------------
 
-# -------------------------------
-# Global constants
 BENCH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
 SYMBOLS: Dict[str, str] = {}
-# -------------------------------
 
-# -------------------------------
-# GPU detection
-# -------------------------------
 
 if os.getenv('SPT_GPU', 'true').lower() == 'true':
-    # PyTorch Device
     import torch
 
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
@@ -31,9 +21,6 @@ if os.getenv('SPT_GPU', 'true').lower() == 'true':
         print()
         sys.exit(1)
 
-# -------------------------------
-# Internal constants
-# -------------------------------
 SPT_BASE = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 SPT_DATE = parse_index(os.getenv('SPT_DATE', datetime.now().strftime('%Y%m%d')))
 SPT_MODE = ['basic']
@@ -41,18 +28,14 @@ SPT_TASK = os.getenv('SPT_TASK', '')
 SPT_TASKS = os.path.join(BENCH, 'spt.tasks')
 
 
-# -------------------------------
-# Task configuration
-# -------------------------------
 
 def __load_task(task_file):
     import json
     with open(task_file, 'r', encoding='utf-8') as f:
         cfg = json.load(f)
-    # Translate legacy files before applying domain, mode and task overrides.
-    if 'KEY' in cfg:
-        legacy_index = cfg.pop('KEY')
-        cfg.setdefault('INDEX', legacy_index)
+    for old_key in ('INDEX', 'KEY'):
+        if old_key in cfg:
+            cfg.setdefault('_INDEX', cfg.pop(old_key))
     return cfg
 
 
@@ -93,18 +76,12 @@ if os.path.exists(mode_config_file):
 
 __cfg = __merge_config(base_config, mode_config, __cfg)
 
-# -------------------------------
-# Task properties
-# -------------------------------
 
 __pool = str(os.path.join(BENCH, __cfg[':pool']))
 __root = str(os.path.join(BENCH, __cfg[':root']))
-__source = __cfg[':source']
+__source = __cfg.get(':source')
 __threads = None if not __cfg.get(':threads') else __cfg[':threads']
 
-# -------------------------------
-# Symbol name mapping
-# -------------------------------
 
 if os.path.exists(os.path.join(SPT_BASE, '_', __domain, f'symbols_{__field}.txt')):
     with open(os.path.join(SPT_BASE, '_', __domain, f'symbols_{__field}.txt'), encoding='utf-8') as f:

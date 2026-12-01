@@ -6,7 +6,9 @@ import spt.task.regression
 
 
 def __flatten(x):
-    return str(x).replace('[', '').replace(']', '').replace(',', '').replace('\'', '')
+    if isinstance(x, list):
+        return ' '.join(map(str, x))
+    return str(x)
 
 
 def info(symbol):

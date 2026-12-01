@@ -6,8 +6,6 @@ def __adjust_by_mse(pred: Dict[str, float], mse: Dict[str, float], targets: list
     adjusted = {}
     levels = {'Low': 0, 'Open': 1, 'Close': 1, 'High': 2}
 
-    # Preserve the most reliable predictions first.
-    # For equal MSEs, preserve Open, Close, Low and High in this order.
     for target in sorted(targets, key=lambda t: (mse[t], ['Open', 'Close', 'Low', 'High'].index(t))):
         value = pred[target]
         lower = [t for t in adjusted if levels[t] < levels[target]]
@@ -25,7 +23,6 @@ def __adjust_by_mse(pred: Dict[str, float], mse: Dict[str, float], targets: list
                 anchor = key
         adjusted[target] = value
         if anchor is not None:
-            # Record the trigger, the adjusted target and its reference target.
             trigger = target if target in ['High', 'Low'] else anchor
             changed = f'{changed}{trigger[0].lower()}{target[0].lower()}{anchor[0].lower()}'
 

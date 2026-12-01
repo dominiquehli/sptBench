@@ -33,7 +33,6 @@ def mse_robust(y_true, y_pred, k=1):
     if isinstance(k, (bool, np.bool_)) or not isinstance(k, (int, np.integer)) or k < 0:
         raise ValueError('k must be a non-negative integer')
     errors = np.abs(y_true - y_pred)
-    # Always retain at least one error.
     k = min(k, len(errors) - 1)
     if k:
         errors = np.sort(errors)[:-k]

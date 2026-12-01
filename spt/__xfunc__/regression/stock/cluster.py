@@ -42,7 +42,6 @@ def create_clusters(symbol: str):
         return {'0': []}
 
     if __xtrain_evaluation:
-        # The last real labels determine the split before peer membership is known.
         target = load_data_day_csv(symbol, [])[symbol]
         _, _, fit_end = get_sample_split(symbol, target[TARGETS].notna().all(axis=1))
         trade_dates = target.index[target.index <= fit_end]

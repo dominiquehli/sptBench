@@ -1,18 +1,10 @@
 {
   ":domain": "stock",
-  ":field": "cac40",
+  ":field": "ohlc",
   ":level": "day",
   ":mode": "basic",
-  ":pool": "work/data/stock/cac40/pool/_day_csv",
-  ":pool_index": "work/data/stock/cac40/pool/__index__.txt",
-  ":root": "work/targets/cac40-lite",
-  "__xtrain_samples": 200,
-  "__xtrain_tail": 20,
-  "__xtrain_epochs_cold": 8,
-  "__xtrain_epochs_warm": 2,
-  "__xtrain_epochs_cold_patience": 6,
-  "__xtrain_epochs_warm_patience": 3,
-  "__xtrain_random_round": 2,
+  ":pool": "work/data/stock/ohlc/pool/_day_csv",
+  ":root": "work/targets/ohlc",
   "CLUSTERS": [
     0
   ],

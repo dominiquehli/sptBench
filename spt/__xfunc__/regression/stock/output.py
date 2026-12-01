@@ -34,8 +34,6 @@ def output_day_predictions(
         eval_actls=None,
         eval_preds=None,
 ) -> None:
-    # ------------------------
-    # ------------------------
     __xfunc_domain = importlib.import_module(f'spt.__xfunc__.regression.{__domain}')
     __xfunc_domain_adjust = None if not spt.task.xfunc.__xfunc_domain_adjust \
         else getattr(__xfunc_domain, spt.task.xfunc.__xfunc_domain_adjust)
@@ -49,7 +47,6 @@ def output_day_predictions(
 
     model_dir = get_model_dir(symbol)
 
-    # Verification and adjustment of OCHL values
     adjusted_records = []
     mse = {target: global_best_models[target]['mse'] for target in TARGETS}
     for i in range(len(keys)):
@@ -80,7 +77,6 @@ def output_day_predictions(
     elif os.path.exists(adjusted_file):
         os.remove(adjusted_file)
 
-    # Save the plots of the best models
     target_tmae = {}
     for target in TARGETS:
         cluster = global_best_models[target]['cluster']
@@ -128,7 +124,6 @@ def output_day_predictions(
                 path=plot_file
             )
 
-    # Save the best model
     for target, best in global_best_models.items():
         save_model_checkpoint(
             target,
@@ -151,12 +146,10 @@ def output_day_predictions(
             pseudo_label=best.get('pseudo_label')
         )
 
-    # Save the best prediction and real values to CSV
     if global_best_preds:
         csv_file = os.path.join(model_dir, f'{symbol}_d{step}_m_{__mode}.csv')
         save_predictions_to_csv(global_actls, global_best_preds, csv_file, TARGETS, key='Day', keys=keys)
 
-    # Independently score evaluation predictions, using only warm scores for adjustment.
     if eval_preds is not None:
         eval_keys = meta['eval_keys']
         if __xfunc_domain_adjust:
@@ -170,7 +163,6 @@ def output_day_predictions(
         eval_tmae = {target: tmae(eval_actls[target], eval_preds[target]) for target in TARGETS}
         save_errors_to_csv(eval_tmae, os.path.join(model_dir, f'{symbol}_d{step}_eval_error_{__mode}.csv'), TARGETS)
 
-    # Print the best prediction and save to CSV
     pred_final = {target: global_best_final_preds[target][0] for target in TARGETS}
     adjusted_final, adjusted_tags = {}, ''
     if __xfunc_domain_adjust:

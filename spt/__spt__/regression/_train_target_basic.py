@@ -38,8 +38,6 @@ def train_target(
     Dict[str, list],
     Dict[str, int]
 ]:
-    # ------------------------
-    # ------------------------
     __xfunc_global = importlib.import_module(f'spt.__xfunc__')
     measure = spt.task.xfunc.__xfunc_global_measure
     if measure == 'r2':

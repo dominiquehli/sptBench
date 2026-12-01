@@ -7,7 +7,7 @@ from spt.task.cfg import (
     __cfg,
     __pool,
 )
-from spt.task.regression import INDEX
+from spt.task.regression import _INDEX
 
 POOL_DATE_FILE = os.path.join(__pool, '..', '__date__.txt')
 POOL_LIST_FILE = os.path.join(BENCH, __cfg[':pool_index']) if __cfg.get(':pool_index') \
@@ -23,6 +23,6 @@ def get_trade_dates():
 
 def read_data_day_csv(symbol: str, end: int):
     input_file = str(os.path.join(__pool, f'{symbol}.csv'))
-    df = pd.read_csv(input_file, comment=',', dtype={INDEX: str})
-    df[INDEX] = df[INDEX].str.replace('-', '', regex=False).astype('int64')
-    return df.loc[df[INDEX] <= end].set_index(INDEX).sort_index()
+    df = pd.read_csv(input_file, comment=',', dtype={_INDEX: str})
+    df[_INDEX] = df[_INDEX].str.replace('-', '', regex=False).astype('int64')
+    return df.loc[df[_INDEX] <= end].set_index(_INDEX).sort_index()

@@ -1,0 +1,27 @@
+{
+  ":domain": "battery",
+  ":field": "uofm",
+  ":level": "point",
+  ":mode": "basic",
+  ":pool": "work/data/battery/UofM/data",
+  ":root": "work/targets/uofm-voltage",
+  "__xtrain_evaluation": 40,
+  "FEATURES": {
+    "V": [
+      "Current [mA]",
+      "Voltage [V]"
+    ]
+  },
+  "FEATURES_ALL": [
+    "Time [s]",
+    "Current [mA]",
+    "Voltage [V]"
+  ],
+  "FEATURES_FFILL": [
+    "Current [mA]",
+    "Voltage [V]"
+  ],
+  "TARGETS": [
+    "Voltage [V]"
+  ]
+}

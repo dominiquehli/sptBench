@@ -32,10 +32,8 @@ def save_model_checkpoint(
     meta_file = os.path.join(model_dir, f"{base_name}.json")
     model_file = os.path.join(model_dir, f"{base_name}.pt")
 
-    # Save model
     torch.save(model.state_dict(), model_file)
 
-    # Save meta data
     meta = {
         'step': step,
         'window': window,

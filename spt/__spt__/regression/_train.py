@@ -70,8 +70,6 @@ def __train_incremental(
     list,
     list
 ]:
-    # ------------------------
-    # ------------------------
     criterion = nn.HuberLoss(delta=__xtrain_loss_function_param) if __xtrain_loss_function == 'huber' \
         else nn.MSELoss()
 
@@ -92,7 +90,6 @@ def __train_incremental(
         preds.append(pred.tolist())
         actls.append(y_i.cpu().numpy().tolist())
 
-        # 增量训练
         X_hist.append(test_X[i])
         y_hist.append(test_y[i])
         loader = DataLoader(
