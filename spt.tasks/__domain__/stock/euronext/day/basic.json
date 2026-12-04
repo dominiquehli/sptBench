@@ -1,0 +1,12 @@
+{
+  ":branch": "stock/euronext/day/basic",
+  "FEATURES": {
+    "V": [
+      "Open",
+      "Close",
+      "High",
+      "Low",
+      "Volume"
+    ]
+  }
+}
