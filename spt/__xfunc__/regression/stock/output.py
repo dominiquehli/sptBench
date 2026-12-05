@@ -143,7 +143,8 @@ def output_day_predictions(
             targets=TARGETS,
             seed=best['seed'],
             trial=best['trial'],
-            pseudo_label=best.get('pseudo_label')
+            pseudo_label=best.get('pseudo_label'),
+            normalizer=meta['normalizer'], experiment=best['experiment']
         )
 
     if global_best_preds:

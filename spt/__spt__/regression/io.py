@@ -2,6 +2,7 @@ import csv
 import json
 import os
 
+import numpy as np
 import pandas as pd
 import torch
 from torch import nn
@@ -26,7 +27,9 @@ def save_model_checkpoint(
         targets: list,
         seed=None,
         trial=None,
-        pseudo_label=None
+        pseudo_label=None,
+        normalizer=None,
+        experiment=None
 ):
     base_name = f"{target}_s{step}_w{window}_{cluster}_{tag.lower()}_{model_name.replace(':', '-')}"
     meta_file = os.path.join(model_dir, f"{base_name}.json")
@@ -54,6 +57,10 @@ def save_model_checkpoint(
             'pseudo_label': pseudo_label
         }
     }
+    if normalizer is not None:
+        meta['normalizer'] = normalizer
+    if experiment is not None:
+        meta['experiment'] = experiment
     with open(meta_file, 'w', encoding='utf-8') as f:
         json.dump(meta, f, indent=2)
 
@@ -84,9 +91,21 @@ def load_model_checkpoint(path_prefix: str) -> tuple[nn.Module, dict]:
 
     model_name = meta['model_name']
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-    net = MODELS[model_name](meta['dimensions'], len(meta['targets'])).to(device)
+    net = MODELS[model_name](meta['dimensions'], len(meta['targets']), meta['window']).to(device)
     state_dict = torch.load(pt_path, map_location=device, weights_only=True)
     net.load_state_dict(state_dict)
     net.eval()
 
     return net, meta
+
+
+def inverse_predictions(meta, values):
+    method = meta['normalizer']['method']
+    for target in values:
+        if method == 'log1p':
+            values[target] = [float(np.expm1(p)) for p in values[target]]
+        elif method == 'minmax':
+            values[target] = [p * meta['minmax_ranges'][target] + meta['min_values'][target]
+                              for p in values[target]]
+        elif method != 'disable':
+            values[target] = [p * meta['scales'][target] + meta['means'][target] for p in values[target]]

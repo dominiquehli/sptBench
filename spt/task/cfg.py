@@ -22,7 +22,6 @@ if os.getenv('SPT_GPU', 'true').lower() == 'true':
         sys.exit(1)
 
 SPT_BASE = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-SPT_DATE = parse_index(os.getenv('SPT_DATE', datetime.now().strftime('%Y%m%d')))
 SPT_MODE = ['basic']
 SPT_TASK = os.getenv('SPT_TASK', '')
 SPT_TASKS = os.path.join(BENCH, 'spt.tasks')
@@ -46,12 +45,13 @@ def __merge_config(*cfgs):
     return cfg
 
 
-task_file = os.path.join(SPT_TASKS, f'{SPT_TASK}.json')
-if not os.path.exists(task_file):
-    print()
-    print('Task not found')
-    print()
-    sys.exit(1)
+if os.path.isfile(SPT_TASK):
+    task_file = os.path.abspath(SPT_TASK)
+    SPT_TASK = os.path.splitext(os.path.basename(task_file))[0]
+else:
+    task_file = os.path.join(SPT_TASKS, f'{SPT_TASK}.json')
+    if os.path.isabs(SPT_TASK) or not os.path.isfile(task_file):
+        sys.exit(f'Task configuration file not found: {SPT_TASK!r} (task directory: {SPT_TASKS})')
 
 __cfg = __load_task(task_file)
 __domain = __cfg.get(':domain')
@@ -75,6 +75,15 @@ if os.path.exists(mode_config_file):
     mode_config = __load_task(mode_config_file)
 
 __cfg = __merge_config(base_config, mode_config, __cfg)
+__protocol = __cfg.get(':protocol', 'temporal')
+if __protocol not in ('temporal', 'static'):
+    raise ValueError(f'Unsupported learning protocol {__protocol!r}')
+index = os.getenv('SPT_DATE')
+SPT_DATE = None if index is None and __protocol == 'static' else parse_index(
+    index if index is not None else datetime.now().strftime('%Y%m%d'))
+for key in ('__xtrain_samples', '__xtrain_tail', '__xtrain_evaluation'):
+    if key in __cfg:
+        raise ValueError(f'{key} has been replaced by the split configuration')
 
 
 __pool = str(os.path.join(BENCH, __cfg[':pool']))

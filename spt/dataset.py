@@ -4,108 +4,173 @@ import importlib
 import json
 import os.path
 
+import pandas as pd
 import torch
 
 import spt.task.xfunc
-from spt.task.cfg import (
-    __domain,
-    __mode,
-)
-from spt.task.path import (
-    get_cluster_file,
-    get_dataset_data_file,
-    get_dataset_meta_file,
-)
-from spt.task.regression import CLUSTERS, FEATURES, STEPS, TARGETS, WINDOWS
-from spt.task.regression import (
-    __xtrain_evaluation,
-    __xtrain_tail,
-)
+from spt.split import split_records
+from spt.task.cfg import __domain, __mode, __protocol
+from spt.task.path import get_cluster_file, get_dataset_data_file, get_dataset_meta_file
+from spt.task.regression import CLUSTERS, FEATURES, FEATURES_ZFILL, STEPS, TARGETS, WINDOWS
+from spt.task.regression import __xtrain_refit, __xtrain_split
+from spt.__xfunc__.regression.dataset import normalize
 
 
-__xfunc_domain = importlib.import_module(f'spt.__xfunc__.regression.{__domain}')
-create_clusters = __xfunc_domain.create_clusters
+__domain_module = importlib.import_module(f'spt.__xfunc__.regression.{__domain}')
+__load = getattr(__domain_module, spt.task.xfunc.__xfunc_domain_dataset_load_data)
+__phases = (('train', 'train'), ('test', 'test'), ('validation', 'eval'))
 
 
-def dataset_create(symbol: str):
-    print(f'-> {symbol}: creating dataset...')
-    __xfunc_domain_dataset_load_data = getattr(__xfunc_domain, spt.task.xfunc.__xfunc_domain_dataset_load_data)
-    __xfunc_domain_dataset_merge_data = getattr(__xfunc_domain, spt.task.xfunc.__xfunc_domain_dataset_merge_data)
-    __xfunc_domain_dataset_prepare = getattr(__xfunc_domain, spt.task.xfunc.__xfunc_domain_dataset_prepare)
+def dataset_splits(symbol):
+    if __protocol == 'static':
+        records, groups = __load(symbol, [])
+    else:
+        records = __load(symbol, [])[symbol]
+        groups = None
+    if records.index.has_duplicates:
+        raise ValueError(f'{symbol}: duplicate record keys')
+    size, history = len(records), 0
+    if __protocol == 'temporal':
+        first = records.first_valid_index()
+        if first is None:
+            raise ValueError(f'{symbol}: no observed records before the cutoff')
+        # A forward-filled column needs its first observation; a zero-filled column does not.
+        for col in records.columns:
+            if col not in (FEATURES_ZFILL or []):
+                key = records[col].first_valid_index()
+                if key is None:
+                    raise ValueError(f'{symbol}: no observed history for {col!r}')
+                first = max(first, key)
+        history = records.index.get_loc(first) + max(WINDOWS) + max(STEPS) - 1
+        if __xtrain_split.get('type', 'chronological') == 'chronological':
+            size = records.index.get_loc(records.last_valid_index()) + 1
+    for split in split_records(size, __protocol, __xtrain_split, groups, history):
+        yield records, groups, split
 
-    data = {f'{__mode}': {}}
-    meta = {'features': {}, 'samples': {}}
 
-    clusters = create_clusters(symbol)
+def __partition(meta, records, split, valid):
+    axis = records.index
+    actual = {}
+    for phase, prefix in __phases:
+        positions = [pos for pos in split[phase] if axis[pos] in valid]
+        if split[phase] and not positions:
+            raise ValueError(f'No eligible {phase} samples in fold {split["fold"]}')
+        keys = axis.take(positions).tolist()
+        meta['split']['actual_positions'][phase] = positions
+        meta['split']['actual_counts'][phase] = len(keys)
+        meta['split']['planned_counts'][phase] = len(split[phase])
+        actual[prefix] = keys
+        if phase != 'train':
+            meta[prefix + '_actuals'] = {t: records.loc[keys, t].tolist() for t in TARGETS}
+    meta.update(keys=actual['test'], eval_keys=actual['eval'])
+    return actual
+
+
+def __check_origins(step, sample, fit_end):
+    last_label = sample['train_keys'][-1]
+    for phase in ('test', 'eval'):
+        for origin, label in zip(sample[phase + '_origins'], sample[phase + '_keys']):
+            if last_label > origin:
+                raise ValueError(f'STEP={step}: observed label {last_label} is later than prediction origin {origin}')
+            if fit_end > origin:
+                raise ValueError(f'STEP={step}: normalizer fit cutoff {fit_end} is later than prediction origin {origin}')
+            last_label = label
+
+
+def __temporal(symbol, records, split, meta):
+    fit_end = records.index[split['test'][0] - max(STEPS)]
+    clusters = __domain_module.create_clusters(symbol, fit_end)
+    symbols = list(dict.fromkeys(key for group in clusters.values() for key in group))
     for cluster in CLUSTERS:
-        if cluster != 0 and cluster != '0':
+        if str(cluster) != '0':
             with open(get_cluster_file(symbol, cluster), 'w', encoding='utf-8') as f:
-                f.write(''.join(f'{key}\n' for key in clusters[cluster]))
-
-    symbols = list(dict.fromkeys(key for cluster in CLUSTERS for key in clusters[str(cluster)]))
-    cluster_data = __xfunc_domain_dataset_load_data(symbol, symbols)
-    cluster_meta, scaled_df = __xfunc_domain_dataset_merge_data(symbol, cluster_data)
-    for key in ['end', 'max_values', 'min_values', 'means', 'scales', 'fit_end', 'label_keys']:
-        meta[key] = cluster_meta[key]
-    meta['time_keys'] = cluster_meta['keys']
-    meta['keys'] = cluster_meta['test_keys']
-    if __xtrain_evaluation:
-        meta['eval_keys'] = cluster_meta['eval_keys']
-        meta['eval_actuals'] = cluster_meta['eval_actuals']
-        if 'minmax_ranges' in cluster_meta:
-            meta['minmax_ranges'] = cluster_meta['minmax_ranges']
-
+                f.writelines(f'{key}\n' for key in clusters[str(cluster)])
+    frames = __load(symbol, symbols) if symbols else {symbol: records}
+    merge = getattr(__domain_module, spt.task.xfunc.__xfunc_domain_dataset_merge_data)
+    prepare = getattr(__domain_module, spt.task.xfunc.__xfunc_domain_dataset_prepare)
+    state, scaled = merge(symbol, frames, split)
+    meta.update(state)
+    actual = __partition(meta, records, split, set(meta['label_keys']))
+    data = {}
     for step in STEPS:
         for window in WINDOWS:
-            X, y, X_rest, X_target, keys = __xfunc_domain_dataset_prepare(
-                TARGETS, scaled_df, step, window, meta['label_keys']
-            )
-            eval_start = len(y) - __xtrain_evaluation
-            test_start = eval_start - __xtrain_tail
-            sample = {
-                'train_keys': keys['labels'][:test_start],
-                'test_keys': keys['labels'][test_start:eval_start],
-                'train_origins': keys['origins'][:test_start],
-                'test_origins': keys['origins'][test_start:eval_start],
-                'rest_origins': keys['rest_origins'],
-                'target_origin': keys['target_origin'],
-            }
-            if __xtrain_evaluation:
-                sample['eval_keys'] = keys['labels'][eval_start:]
-                sample['eval_origins'] = keys['origins'][eval_start:]
+            X, y, rest, target_X, keys = prepare(TARGETS, scaled, step, window, meta['label_keys'])
+            lookup = {key: i for i, key in enumerate(keys['labels'])}
+            indices = {phase: [lookup[k] for k in part] for phase, part in actual.items()}
+            sample = {'rest_origins': keys['rest_origins'], 'target_origin': keys['target_origin']}
+            for phase, idx in indices.items():
+                sample[phase + '_keys'] = actual[phase]
+                sample[phase + '_origins'] = [keys['origins'][i] for i in idx]
+            __check_origins(step, sample, meta['fit_end'])
             meta['samples'].setdefault(f's{step}', {})[f'w{window}'] = sample
-
             for cluster in CLUSTERS:
-                feature_map = {key: cluster_meta['feature_map'][key]
-                               for key in clusters[str(cluster)] + [symbol]}
-                for label, features in FEATURES.items():
-                    feature_cols = [cols[feature] for cols in feature_map.values()
-                                    for feature in features]
-                    feature_idx = [scaled_df.columns.get_loc(col) for col in feature_cols]
-                    meta['features'].setdefault(str(cluster), {})[label] = feature_cols
+                maps = [meta['feature_map'][k] for k in clusters[str(cluster)] + [symbol]]
+                tags = data.setdefault(f's{step}', {}).setdefault(cluster, {}).setdefault(f'w{window}', {})
+                for tag, features in FEATURES.items():
+                    cols = [m[f] for m in maps for f in features]
+                    meta['features'].setdefault(str(cluster), {})[tag] = cols
+                    selected = [scaled.columns.get_loc(col) for col in cols]
+                    Xi = X[:, :, selected]
+                    batch = {'X_rest': torch.from_numpy(rest[:, :, selected]),
+                             'X_target': torch.from_numpy(target_X[:, :, selected])}
+                    for phase, idx in indices.items():
+                        batch[phase + '_X'] = torch.from_numpy(Xi[idx])
+                        batch[phase + '_y'] = torch.from_numpy(y[idx])
+                    tags[tag] = batch
+    return data
 
-                    train_X = X[:test_start, :, feature_idx]
-                    test_X = X[test_start:eval_start, :, feature_idx]
-                    train_y = y[:test_start]
-                    test_y = y[test_start:eval_start]
 
-                    path = data[f'{__mode}'].setdefault(f's{step}', {}) \
-                        .setdefault(cluster, {}).setdefault(f'w{window}', {})
-                    path[label] = {
-                        'test_X': torch.from_numpy(test_X),
-                        'test_y': torch.from_numpy(test_y),
-                        'train_X': torch.from_numpy(train_X),
-                        'train_y': torch.from_numpy(train_y),
-                        'X_rest': torch.from_numpy(X_rest[:, :, feature_idx]),
-                        'X_target': torch.from_numpy(X_target[:, :, feature_idx]),
-                    }
-                    if __xtrain_evaluation:
-                        path[label]['eval_X'] = torch.from_numpy(X[eval_start:, :, feature_idx])
-                        path[label]['eval_y'] = torch.from_numpy(y[eval_start:])
+def __static(records, split, meta):
+    cols = list(dict.fromkeys(f for features in FEATURES.values() for f in features))
+    observed = records[cols + TARGETS]
+    valid = set(observed.dropna().index)
+    actual = __partition(meta, records, split, valid)
+    scaled, state = normalize(observed, observed.loc[actual['train']], TARGETS)
+    meta.update(state, fit_keys=actual['train'], features={'0': FEATURES})
+    data = {0: {'w1': __static_tensors(scaled, actual)}}
+    if __xtrain_refit:
+        keys = actual['train'] + actual['test'] + actual['eval']
+        data['refit_raw'] = torch.from_numpy(observed.loc[keys].to_numpy(dtype='float64'))
+    return {'s0': data}
 
+
+def static_refit_data(meta, tensor_step):
+    fit_keys = meta['fit_keys'] + meta['keys']
+    keys = fit_keys + meta['eval_keys']
+    observed = pd.DataFrame(tensor_step['refit_raw'].numpy(), index=keys, columns=meta['normalizer']['columns'])
+    scaled, state = normalize(observed, observed.loc[fit_keys], TARGETS)
+    state['fit_keys'] = fit_keys
+    return state, __static_tensors(scaled, {'train': fit_keys, 'eval': meta['eval_keys']})
+
+
+def __static_tensors(scaled, actual):
+    tags = {}
+    for tag, features in FEATURES.items():
+        batch = {}
+        for phase, keys in actual.items():
+            part = scaled.loc[keys]
+            batch[phase + '_X'] = torch.from_numpy(part[features].to_numpy()[:, None, :])
+            batch[phase + '_y'] = torch.from_numpy(part[TARGETS].to_numpy())
+        tags[tag] = batch
+    return tags
+
+
+def dataset_create(symbol, fold=None):
+    if fold is None:
+        folds = dataset_splits(symbol)
+        fold = next(folds)
+        if next(folds, None) is not None:
+            raise ValueError('Pass an explicit fold to dataset_create for multi-fold experiments')
+    records, groups, split = fold
+    info = dict(split, planned_counts={}, actual_counts={}, actual_positions={})
+    info['keys'] = {p: records.index.take(split[p]).tolist() for p in ('train', 'test', 'validation', 'unused')}
+    if groups is not None:
+        info['groups'] = {p: [groups[i] for i in split[p]] for p in info['keys']}
+        info['group_counts'] = {p: len(set(ids)) for p, ids in info['groups'].items()}
+    meta = {'features': {}, 'samples': {}, 'split': info}
+    data = __static(records, split, meta) if __protocol == 'static' else __temporal(symbol, records, split, meta)
     data_file = get_dataset_data_file(symbol)
-    torch.save(data, data_file)
-    meta_file = get_dataset_meta_file(symbol)
-    with open(meta_file, 'w', encoding='utf-8') as f:
+    torch.save({__mode: data}, data_file)
+    with open(get_dataset_meta_file(symbol), 'w', encoding='utf-8') as f:
         json.dump(meta, f, indent=2)
     print(f'-> {symbol}: dataset {os.path.basename(data_file)} created')

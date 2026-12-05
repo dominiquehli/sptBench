@@ -1,133 +1,85 @@
-from typing import List, Dict, Tuple, Any
+from typing import List, Dict
 
 import numpy as np
 import pandas as pd
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
-from spt.task.regression import TARGETS, FEATURES_FFILL, FEATURES_ZFILL, STEPS, WINDOWS
-from spt.task.regression import (
-    __xtrain_evaluation,
-    __xtrain_normalizer,
-    __xtrain_samples,
-    __xtrain_tail,
-)
+from spt.task.regression import TARGETS, FEATURES_ZFILL, STEPS, WINDOWS, __xtrain_normalizer
 
 
-def get_sample_split(symbol: str, label_valid: pd.Series):
-    if __xtrain_samples is not None:
-        label_valid = label_valid.iloc[-__xtrain_samples:]
-    first = max(WINDOWS) + max(STEPS) - 1
-    keys = label_valid.index[first:]
-    keys = keys[label_valid.loc[keys]]
-    eval_start = len(keys) - __xtrain_evaluation
-    test_start = eval_start - __xtrain_tail
-    test_keys = [int(key) for key in keys[test_start:eval_start]]
-    eval_keys = [int(key) for key in keys[eval_start:]]
-    fit_pos = label_valid.index.get_loc(test_keys[0]) - max(STEPS)
-    return test_keys, eval_keys, int(label_valid.index[fit_pos])
+def normalize(merged, fit_part, target_cols):
+    if fit_part.empty or fit_part.count().min() == 0:
+        raise ValueError('Insufficient observed training data to fit the normalizer')
+    method = 'standard' if __xtrain_normalizer in (None, 'default') else __xtrain_normalizer
+    params = {'method': method, 'columns': list(merged.columns)}
+    min_values = dict.fromkeys(TARGETS, 0.0)
+    max_values = min_values.copy()
+    means = min_values.copy()
+    scales = min_values.copy()
+    ranges = {}
+    if method == 'disable':
+        scaled = merged.astype(np.float32)
+    elif method == 'log1p':
+        scaled = np.log1p(merged.clip(lower=-0.99).astype(np.float32))
+        params['lower'] = -0.99
+    else:
+        scaler = MinMaxScaler() if method == 'minmax' else StandardScaler()
+        scaler.fit(fit_part)
+        scaled = pd.DataFrame(scaler.transform(merged).astype(np.float32),
+                              index=merged.index, columns=merged.columns)
+        if method == 'minmax':
+            params.update(scale=scaler.scale_.tolist(), offset=scaler.min_.tolist())
+            for target, col in zip(TARGETS, target_cols):
+                i = merged.columns.get_loc(col)
+                min_values[target], max_values[target] = scaler.data_min_[i], scaler.data_max_[i]
+                ranges[target] = 1 / scaler.scale_[i]
+        else:
+            params.update(mean=scaler.mean_.tolist(), scale=scaler.scale_.tolist())
+            for target, col in zip(TARGETS, target_cols):
+                i = merged.columns.get_loc(col)
+                means[target], scales[target] = scaler.mean_[i], scaler.scale_[i]
+    return scaled, {'normalizer': params, 'min_values': min_values, 'max_values': max_values,
+                    'means': means, 'scales': scales, 'minmax_ranges': ranges}
 
 
-def merge_data(symbol: str, data: Dict[str, pd.DataFrame]) -> Tuple[
-    Dict[str, Any],
-    pd.DataFrame,
-]:
-    all_keys = data[symbol].index
+def merge_data(symbol: str, data: Dict[str, pd.DataFrame], split):
+    axis = data[symbol].index
     feature_map = {
         key: {col: f'__target_{col}' if key == symbol else f'{key}_{col}' for col in df.columns}
         for key, df in data.items()
     }
-    observed = pd.concat(
-        [df.reindex(all_keys).rename(columns=feature_map[key]) for key, df in data.items()],
-        axis=1
-    )
-    target_cols = [feature_map[symbol][target] for target in TARGETS]
-    label_valid = observed[target_cols].notna().all(axis=1)
-
+    start = split['train'][0] - max(WINDOWS) - max(STEPS) + 1
+    end = (split['validation'] or split['test'])[-1]
+    index = axis[start:end + 1]
+    first = data[symbol].first_valid_index()
+    if first is None or index[0] < first:
+        raise ValueError(f'{symbol}: insufficient observed history for the requested train interval')
+    observed = pd.concat([df.reindex(axis[:end + 1]).rename(columns=feature_map[key])
+                          for key, df in data.items()], axis=1)
     merged = observed.copy()
-    for key, cols in feature_map.items():
+    for cols in feature_map.values():
         first = observed[list(cols.values())].first_valid_index()
+        if first is None:
+            raise ValueError(f'{symbol}: no observed records for {list(cols.values())}')
         for col, name in cols.items():
-            if col in (FEATURES_FFILL or []):
-                merged[name] = merged[name].ffill()
-            elif col in (FEATURES_ZFILL or []):
-                merged[name] = merged[name].fillna(0)
-            else:
-                merged[name] = merged[name].ffill()
+            merged[name] = merged[name].fillna(0) if col in (FEATURES_ZFILL or []) else merged[name].ffill()
         merged.loc[merged.index < first, list(cols.values())] = np.nan
 
-    valid = merged.notna().all(axis=1)
-    merged = merged.loc[valid.idxmax():]
-    if __xtrain_samples is not None:
-        merged = merged.iloc[-__xtrain_samples:]
-    observed = observed.loc[merged.index]
-    label_valid = label_valid.loc[merged.index]
-    label_keys = [int(key) for key in merged.index[label_valid]]
-
-    test_keys, eval_keys, fit_end = get_sample_split(symbol, label_valid)
-
-    fit_part = observed.loc[:fit_end]
-    if __xtrain_normalizer == 'disable':
-        scaled = merged.astype(np.float32).copy()
-        max_values = {col: 0.0 for col in TARGETS}
-        min_values = {col: 0.0 for col in TARGETS}
-        means = {col: 0.0 for col in TARGETS}
-        scales = {col: 0.0 for col in TARGETS}
-    elif __xtrain_normalizer == 'log1p':
-        clipped = merged.clip(lower=-0.99).astype(np.float32)
-        scaled = np.log1p(clipped)
-        max_values = {col: 1.0 for col in TARGETS}
-        min_values = {col: 0.0 for col in TARGETS}
-        means = {col: 0.0 for col in TARGETS}
-        scales = {col: 0.0 for col in TARGETS}
-    elif __xtrain_normalizer == 'minmax':
-        scaler = MinMaxScaler()
-        scaler.fit(fit_part)
-        scaled = pd.DataFrame(
-            scaler.transform(merged).astype(np.float32),
-            columns=merged.columns,
-            index=merged.index
-        )
-        min_values = {col: scaler.data_min_[merged.columns.get_loc(f'__target_{col}')] for col in TARGETS}
-        max_values = {col: scaler.data_max_[merged.columns.get_loc(f'__target_{col}')] for col in TARGETS}
-        means = {col: 0.0 for col in TARGETS}
-        scales = {col: 0.0 for col in TARGETS}
-    else:
-        scaler = StandardScaler()
-        scaler.fit(fit_part)
-
-        scaled = pd.DataFrame(
-            scaler.transform(merged).astype(np.float32),
-            columns=merged.columns,
-            index=merged.index
-        )
-        min_values = {col: 0.0 for col in TARGETS}
-        max_values = {col: 0.0 for col in TARGETS}
-        means = {col: scaler.mean_[merged.columns.get_loc(f'__target_{col}')] for col in TARGETS}
-        scales = {col: scaler.scale_[merged.columns.get_loc(f'__target_{col}')] for col in TARGETS}
-
-    end = int(scaled.index[-1])
-
-    meta = {
-        'end': end,
-        'keys': [int(key) for key in scaled.index],
-        'label_keys': label_keys,
-        'test_keys': test_keys,
-        'fit_end': fit_end,
-        'max_values': max_values,
-        'min_values': min_values,
-        'means': means,
-        'scales': scales,
-        'feature_map': feature_map,
-    }
-
-    if __xtrain_evaluation:
-        meta['eval_keys'] = eval_keys
-        meta['eval_actuals'] = {col: observed.loc[eval_keys, feature_map[symbol][col]].tolist()
-                                for col in TARGETS}
-        if __xtrain_normalizer == 'minmax':
-            meta['minmax_ranges'] = {col: 1 / scaler.scale_[merged.columns.get_loc(f'__target_{col}')]
-                                     for col in TARGETS}
-
+    target_cols = [feature_map[symbol][target] for target in TARGETS]
+    fit_end = axis[split['test'][0] - max(STEPS)]
+    merged = merged.loc[index]
+    observed = observed.loc[index]
+    fit = observed.loc[:fit_end]
+    scaled, meta = normalize(merged, fit, target_cols)
+    # Share availability across candidates without removing rows from the time axis.
+    inputs_valid = merged.notna().all(axis=1).rolling(max(WINDOWS)).sum().eq(max(WINDOWS))
+    valid = observed[target_cols].notna().all(axis=1)
+    for step in STEPS:
+        valid &= inputs_valid.shift(step, fill_value=False)
+    planned = split['train'] + split['test'] + split['validation']
+    labels = [int(axis[i]) for i in planned if valid.at[axis[i]]]
+    meta.update(end=int(index[-1]), time_keys=index.tolist(), label_keys=labels,
+                fit_end=int(fit_end), fit_keys=fit.index.tolist(), feature_map=feature_map)
     return meta, scaled
 
 

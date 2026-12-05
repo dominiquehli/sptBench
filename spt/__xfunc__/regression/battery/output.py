@@ -41,7 +41,8 @@ def output_point_predictions(symbol, meta, step, global_actls, global_best_preds
                               window=best['window'], cluster=best['cluster'], min_values=meta['min_values'],
                               max_values=meta['max_values'], lr=__xtrain_learning_rate, epochs=__xtrain_epochs_cold,
                               epochs_retrain=__xtrain_epochs_warm, features=best['features'], targets=TARGETS,
-                              seed=best['seed'], trial=best['trial'], pseudo_label=best['pseudo_label'])
+                              seed=best['seed'], trial=best['trial'], pseudo_label=best['pseudo_label'],
+                              normalizer=meta['normalizer'], experiment=best['experiment'])
     final = {t: global_best_final_preds[t][0] for t in TARGETS}
     print(f'{symbol} point {meta["end"]} +{step}', final)
     csv_path = os.path.join(get_result_dir(symbol), f'{prefix}_p_{__mode}.csv')

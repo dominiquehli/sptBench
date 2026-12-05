@@ -24,6 +24,12 @@ def __set_seed(seed):
         torch.manual_seed(seed)
 
 
+def __flatten_parameters(model):
+    flatten = getattr(model, 'flatten_parameters', None)
+    if callable(flatten):
+        flatten()
+
+
 def __train_epochs(
         model,
         loader,
@@ -84,7 +90,7 @@ def __train_incremental(
         y_i = test_y[i]
 
         model.eval()
-        model.flatten_parameters()
+        __flatten_parameters(model)
         with torch.no_grad():
             pred = model(test_X[i:i + 1].to(device)).cpu().numpy()[0]
         preds.append(pred.tolist())
@@ -111,3 +117,12 @@ def __train_incremental(
         )
 
     return preds, actls
+
+
+def predict_frozen(model, X, device):
+    model.eval()
+    with torch.no_grad():
+        predictions = []
+        for batch in X.split(__xtrain_batch):
+            predictions.extend(model(batch.to(device)).cpu().tolist())
+        return predictions

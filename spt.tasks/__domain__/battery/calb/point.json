@@ -19,8 +19,8 @@
   "__xtrain_learning_rate": 0.001,
   "__xtrain_normalizer": "standard",
   "__xtrain_random_round": 3,
-  "__xtrain_samples": 500,
-  "__xtrain_tail": 100,
+  "__xtrain_split_train": 390,
+  "__xtrain_split_test": 100,
   "__xtrain_random_seed": 24,
   "__xtrain_pseudo_label": true,
   "CLUSTERS": [

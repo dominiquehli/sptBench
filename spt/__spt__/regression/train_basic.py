@@ -2,16 +2,18 @@ import importlib
 import json
 from concurrent.futures import ThreadPoolExecutor
 
-import numpy as np
 import torch
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
 import spt.task.xfunc
-from spt.__spt__.regression._train import __set_seed, __train_epochs, __train_incremental
+from spt.__spt__.regression._train import __flatten_parameters, __set_seed, __train_epochs, __train_incremental
 from spt.__spt__.regression._train_target_basic import train_target
+from spt.__xfunc__.measure import tmae
+from .io import inverse_predictions
 from spt.task.cfg import (
     __mode,
+    __protocol,
     __threads,
 )
 from spt.task.path import (
@@ -21,14 +23,12 @@ from spt.task.path import (
 from spt.task.regression import CLUSTERS, FEATURES, TARGETS, WINDOWS
 from spt.task.regression import (
     __xtrain_batch,
-    __xtrain_evaluation,
     __xtrain_epochs_warm,
     __xtrain_epochs_warm_loss_delta,
     __xtrain_epochs_warm_patience,
     __xtrain_learning_rate,
     __xtrain_loss_function,
     __xtrain_loss_function_param,
-    __xtrain_normalizer,
     __xtrain_random_seed,
     __xtrain_pseudo_label,
 )
@@ -47,7 +47,7 @@ def __process_cluster_window(args):
     test_X = tensor_data['test_X'].float()
     test_y = tensor_data['test_y'].float()
 
-    best_models, best_names, best_mses, best_preds, actls, best_trials = train_target(
+    best_models, best_names, best_mses, best_preds, _, best_trials = train_target(
         train_X, train_y, test_X, test_y, device
     )
 
@@ -64,7 +64,6 @@ def __process_cluster_window(args):
         best_names,
         best_mses,
         best_preds,
-        actls,
         best_trials
     )
 
@@ -72,11 +71,6 @@ def __process_cluster_window(args):
 def train_basic(symbol: str, step: int):
     meta = json.load(open(get_dataset_meta_file(symbol), 'r', encoding='utf-8'))
     tensor_step = torch.load(get_dataset_data_file(symbol))[__mode][f's{step}']
-
-    max_values = meta['max_values']
-    min_values = meta['min_values']
-    means = meta['means']
-    scales = meta['scales']
 
     global_best_models = {target: {
         'cluster': '',
@@ -87,9 +81,7 @@ def train_basic(symbol: str, step: int):
         'window': 0,
     } for target in TARGETS}
 
-    global_actls = {target: [] for target in TARGETS}
     global_best_preds = {target: [] for target in TARGETS}
-    global_best_target_preds = {target: [] for target in TARGETS}
 
     tasks = [(symbol, step, c, w, tag, meta, tensor_step)
              for c in CLUSTERS for w in WINDOWS for tag in FEATURES]
@@ -104,7 +96,7 @@ def train_basic(symbol: str, step: int):
         with ThreadPoolExecutor(max_workers=threads) as executor:
             results = list(executor.map(__process_cluster_window, tasks))
 
-    for (cluster, window, tag, best_models, best_names, best_mses, best_preds, actls, best_trials) in results:
+    for (cluster, window, tag, best_models, best_names, best_mses, best_preds, best_trials) in results:
         for target in TARGETS:
             mse = best_mses[target]
             if mse < global_best_models[target]['mse']:
@@ -120,17 +112,38 @@ def train_basic(symbol: str, step: int):
                     'features': meta['features'][str(cluster)][tag],
                     'trial': trial,
                     'seed': seed,
-                    'pseudo_label': __xtrain_pseudo_label,
+                    'pseudo_label': __protocol == 'temporal' and __xtrain_pseudo_label,
                 }
-                global_actls[target] = actls[target]
                 global_best_preds[target] = best_preds[target]
 
+    for best in global_best_models.values():
+        best['experiment'] = {key: meta['split'][key] for key in ('protocol', 'type', 'round', 'fold', 'split_seed')}
+        best['experiment'].update(selection_score=best['mse'], measure=spt.task.xfunc.__xfunc_global_measure)
+
+    if __protocol == 'static':
+        from .train_static import finish_static
+        predictions = finish_static(symbol, meta, tensor_step, global_best_models, global_best_preds)
+    else:
+        predictions = __temporal(symbol, step, meta, tensor_step, global_best_models, global_best_preds)
+    rows = []
+    for target, best in global_best_models.items():
+        row = dict(best['experiment'], target=target, step=step, model=best['name'], cluster=best['cluster'],
+                   window=best['window'], schema=best['tag'], trial=best['trial'], model_seed=best['seed'],
+                   validation_count=len(meta['eval_keys']), validation_tmae=None)
+        if predictions:
+            row['validation_tmae'] = tmae(meta['eval_actuals'][target], predictions[target])
+        rows.append(row)
+    return rows
+
+
+def __temporal(symbol, step, meta, tensor_step, global_best_models, global_best_preds):
+    global_best_target_preds = {target: [] for target in TARGETS}
     criterion = nn.HuberLoss(delta=__xtrain_loss_function_param) if __xtrain_loss_function == 'huber' \
         else nn.MSELoss()
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
     eval_preds = {}
-    if __xtrain_evaluation:
+    if meta['eval_keys']:
         for idx, target in enumerate(TARGETS):
             best = global_best_models[target]
             tensor_data = tensor_step[best['cluster']][f"w{best['window']}"][best['tag']]
@@ -163,14 +176,14 @@ def train_basic(symbol: str, step: int):
 
             X_hist = list(train_X) + list(test_X)
             y_hist = list(train_y) + list(test_y)
-            if __xtrain_evaluation:
+            if meta['eval_keys']:
                 X_hist.extend(tensor_data['eval_X'].float())
                 y_hist.extend(tensor_data['eval_y'].float())
 
             for i in range(len(X_rest)):
                 X_rest_i = X_rest[i].clone().detach().float()
                 model.eval()
-                model.flatten_parameters()
+                __flatten_parameters(model)
                 with torch.no_grad():
                     y_rest_i = model(X_rest_i.unsqueeze(0).to(device)).cpu().view(-1)
 
@@ -199,30 +212,20 @@ def train_basic(symbol: str, step: int):
         X_target_tensor = X_target.clone().detach().float().to(device)
 
         model.eval()
-        model.flatten_parameters()
+        __flatten_parameters(model)
         with torch.no_grad():
             global_best_target_preds[target] = [
                 float(model(X_target_tensor).cpu().numpy()[0][TARGETS.index(target)])
             ]
 
-    outputs = [global_best_preds, global_actls, global_best_target_preds]
+    outputs = [global_best_preds, global_best_target_preds]
     evaluation = {}
-    if __xtrain_evaluation:
+    if meta['eval_keys']:
         outputs.append(eval_preds)
         evaluation = {'eval_actls': meta['eval_actuals'], 'eval_preds': eval_preds}
-    for target in TARGETS:
-        for values in outputs:
-            if __xtrain_normalizer == 'disable':
-                continue
-            elif __xtrain_normalizer == 'log1p':
-                values[target] = [float(np.expm1(p)) for p in values[target]]
-            elif __xtrain_normalizer == 'minmax':
-                if target in max_values:
-                    scale = (meta['minmax_ranges'][target] if __xtrain_evaluation
-                             else max_values[target] - min_values[target])
-                    values[target] = [float(p * scale + min_values[target]) for p in values[target]]
-            elif target in means:
-                values[target] = [float(p * scales[target] + means[target]) for p in values[target]]
+    for values in outputs:
+        inverse_predictions(meta, values)
+    global_actls = meta['test_actuals']
 
     __xfunc_domain = importlib.import_module(f'spt.__xfunc__.regression.{spt.task.cfg.__domain}')
     __xfunc_domain_output = getattr(__xfunc_domain, spt.task.xfunc.__xfunc_domain_output)
@@ -237,3 +240,4 @@ def train_basic(symbol: str, step: int):
         global_best_target_preds,
         **evaluation,
     )
+    return eval_preds

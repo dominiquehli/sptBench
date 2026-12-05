@@ -16,8 +16,8 @@
   "__xtrain_learning_rate": 0.001,
   "__xtrain_random_round": 1,
   "__xtrain_random_seed": 24,
-  "__xtrain_samples": 40,
-  "__xtrain_tail": 6,
+  "__xtrain_split_train": 29,
+  "__xtrain_split_test": 6,
   "_INDEX": "Date",
   "CLUSTERS": [
     0

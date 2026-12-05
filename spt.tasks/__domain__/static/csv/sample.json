@@ -1,0 +1,7 @@
+{
+  ":protocol": "static",
+  "__xfunc_domain_dataset_load_data": "load_csv",
+  "WINDOWS": [1],
+  "STEPS": [0],
+  "CLUSTERS": [0]
+}

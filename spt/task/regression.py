@@ -1,5 +1,6 @@
 
-from .cfg import __cfg, __mode
+from spt.__spt__.model.pool import DEFAULT_MODELS, MODELS as MODEL_POOL
+from .cfg import __cfg, __mode, __protocol
 
 
 def __method_name(key, choices):
@@ -45,16 +46,19 @@ __xtrain_normalizer = __method_name('__xtrain_normalizer', ('default', 'standard
 __xtrain_random_round = None if not __cfg.get('__xtrain_random_round') \
     else __cfg['__xtrain_random_round']
 
-__xtrain_random_seed = __cfg.get('__xtrain_random_seed')
+__xtrain_random_seed = __cfg.get('__xtrain_random_seed', 24)
 
-__xtrain_pseudo_label = __cfg.get('__xtrain_pseudo_label', True)
+__xtrain_pseudo_label = __cfg.get('__xtrain_pseudo_label', __protocol == 'temporal')
 
-__xtrain_evaluation = __cfg.get('__xtrain_evaluation', 0)
+__xtrain_split = {key.removeprefix('__xtrain_split_'): value for key, value in __cfg.items()
+                  if key.startswith('__xtrain_split_')}
+__xtrain_refit = __cfg.get('__xtrain_refit', False)
 
-__xtrain_samples = __cfg.get('__xtrain_samples')
-
-__xtrain_tail = None if not __cfg.get('__xtrain_tail') \
-    else __cfg['__xtrain_tail']
+MODELS = __cfg.get('MODELS', DEFAULT_MODELS)
+if not isinstance(MODELS, list) or not MODELS or any(not isinstance(m, str) or m not in MODEL_POOL for m in MODELS):
+    raise ValueError(f'MODELS must be a non-empty list of registered names from {list(MODEL_POOL)}')
+if len(set(MODELS)) != len(MODELS):
+    raise ValueError('Duplicate names in MODELS')
 
 CLUSTERS = None if not __cfg.get('CLUSTERS') else __cfg['CLUSTERS']
 FEATURES = None if not __cfg.get('FEATURES') else __cfg['FEATURES']
@@ -101,6 +105,8 @@ def __check_features():
         if len(set(features)) != len(features):
             raise ValueError(f'Duplicate features found in schema {label!r}')
         for feature in features:
+            if __protocol == 'static' and feature in TARGETS:
+                raise ValueError(f'Static input schema {label!r} contains target {feature!r}')
             if feature not in FEATURES_ALL:
                 raise ValueError(f'Feature {feature!r} in schema {label!r} is not defined in FEATURES_ALL')
         if ':' in label:
@@ -121,19 +127,22 @@ def __check_samples():
             raise ValueError('__xtrain_random_seed must be a non-negative int64 integer or null')
         if __xtrain_random_seed + __xtrain_random_round - 1 >= (1 << 63):
             raise ValueError('Random seed exceeds int64 range')
-    for name, values in [('STEPS', STEPS), ('WINDOWS', WINDOWS)]:
-        if not isinstance(values, list) or not values or any(type(v) is not int or v <= 0 for v in values):
-            raise ValueError(f'{name} must be a non-empty list of positive integers')
-        if len(set(values)) != len(values):
-            raise ValueError(f'Duplicate values found in {name}')
-    if type(__xtrain_evaluation) is not int or __xtrain_evaluation < 0:
-        raise ValueError('__xtrain_evaluation must be a non-negative integer')
-    if __xtrain_evaluation and STEPS != [1]:
-        raise ValueError('Independent evaluation requires STEPS = [1]')
-    if type(__xtrain_tail) is not int or __xtrain_tail <= 0:
-        raise ValueError('__xtrain_tail must be a positive integer')
-    if __xtrain_samples is not None and (type(__xtrain_samples) is not int or __xtrain_samples <= 0):
-        raise ValueError('__xtrain_samples must be a positive integer')
+    if type(__xtrain_refit) is not bool or (__xtrain_refit and __protocol != 'static'):
+        raise ValueError('__xtrain_refit must be boolean and is only supported for static learning')
+    if __xtrain_refit and __xtrain_random_seed is None:
+        raise ValueError('Refit requires a fixed model seed')
+    if __protocol == 'static':
+        if WINDOWS != [1] or STEPS != [0] or CLUSTERS != [0] or any(
+                type(v) is not int for v in WINDOWS + STEPS + CLUSTERS):
+            raise ValueError('Static learning requires WINDOWS=[1], STEPS=[0], CLUSTERS=[0]')
+    else:
+        for name, values in [('STEPS', STEPS), ('WINDOWS', WINDOWS)]:
+            if not isinstance(values, list) or not values or any(type(v) is not int or v <= 0 for v in values):
+                raise ValueError(f'{name} must be a non-empty list of positive integers')
+            if len(set(values)) != len(values):
+                raise ValueError(f'Duplicate values found in {name}')
+        if __xtrain_split.get('type') == 'rolling' and STEPS != [1]:
+            raise ValueError('Temporal rolling requires STEPS = [1]')
     for name, features in [('FEATURES_FFILL', FEATURES_FFILL), ('FEATURES_ZFILL', FEATURES_ZFILL)]:
         if features is not None and (not isinstance(features, list) or any(not isinstance(f, str) for f in features)):
             raise ValueError(f'{name} must be a list of feature names')

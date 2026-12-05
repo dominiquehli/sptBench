@@ -4,9 +4,8 @@ from multiprocessing import Pool
 import numpy as np
 import pandas as pd
 
-from spt.task.regression import CLUSTERS, TARGETS, __xtrain_evaluation
+from spt.task.regression import CLUSTERS
 from ._data import POOL_LIST_FILE, get_trade_dates, read_data_day_csv
-from .dataset import get_sample_split, load_data_day_csv
 
 DAYS = 20
 
@@ -21,7 +20,7 @@ def __process_stock_data(stock):
         return symbol, None, str(e)
 
 
-def create_clusters(symbol: str):
+def create_clusters(symbol: str, fit_end):
     cluster_map = {
         'o': 'Open',
         'c': 'Close',
@@ -41,12 +40,8 @@ def create_clusters(symbol: str):
     if CLUSTERS == [0] or CLUSTERS == ['0']:
         return {'0': []}
 
-    if __xtrain_evaluation:
-        target = load_data_day_csv(symbol, [])[symbol]
-        _, _, fit_end = get_sample_split(symbol, target[TARGETS].notna().all(axis=1))
-        trade_dates = target.index[target.index <= fit_end]
-    else:
-        trade_dates = get_trade_dates()
+    trade_dates = get_trade_dates()
+    trade_dates = trade_dates[trade_dates <= fit_end]
     recent_dates = trade_dates[-(DAYS + 1):]
 
     with open(POOL_LIST_FILE, 'r', encoding='utf-8') as f:

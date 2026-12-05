@@ -5,10 +5,10 @@ import numpy as np
 import pandas as pd
 
 from spt.task.cfg import SPT_DATE, __pool
-from spt.task.regression import CLUSTERS, FEATURES_ALL, _INDEX, __xtrain_samples
+from spt.task.regression import CLUSTERS, FEATURES_ALL, _INDEX
 
 
-def create_clusters(symbol):
+def create_clusters(symbol, fit_end):
     if not isinstance(CLUSTERS, list) or [str(c) for c in CLUSTERS] != ['0']:
         raise ValueError(f'{symbol}: battery point tasks require CLUSTERS = [0]')
     return {'0': []}
@@ -27,10 +27,7 @@ def load_point_csv(symbol, cluster):
             frame[name] = frame[right] / prior
     frame = frame[FEATURES_ALL].replace([np.inf, -np.inf], np.nan)
     start, end = int(frame.index[0]), int(frame.index[-1])
-    if __xtrain_samples is not None:
-        start = max(start, end - __xtrain_samples + 1)
-    axis = frame.index[frame.index < start].append(pd.RangeIndex(start, end + 1, name=_INDEX))
-    return {symbol: frame.reindex(axis)}
+    return {symbol: frame.reindex(pd.RangeIndex(start, end + 1, name=_INDEX))}
 
 
 def load_cycling_csv(symbol, cluster):

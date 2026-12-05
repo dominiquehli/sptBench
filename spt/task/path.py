@@ -1,5 +1,7 @@
 
 import os
+import tempfile
+from contextlib import contextmanager
 
 from .cfg import SPT_DATE
 from .cfg import __cfg, __mode, __root
@@ -11,11 +13,53 @@ if not os.path.exists(__root):
     os.makedirs(__root, exist_ok=True)
 
 
-def basepath(symbol: str) -> str:
+__fold_dir = ''
+
+
+@contextmanager
+def fold_path(split, multiple):
+    global __fold_dir
+    previous = __fold_dir
+    if multiple:
+        __fold_dir = os.path.join(previous, f'round-{split["round"]:04d}', f'fold-{split["fold"]:04d}')
+    try:
+        yield
+    finally:
+        __fold_dir = previous
+
+
+def __symbol_dir(symbol: str) -> str:
+    index = 'all' if SPT_DATE is None else str(SPT_DATE)
     if layout == 'date':
-        base_dir = os.path.join(__root, str(SPT_DATE), symbol)
-    else:
-        base_dir = os.path.join(__root, symbol, str(SPT_DATE))
+        return os.path.join(__root, index, symbol)
+    return os.path.join(__root, symbol, index)
+
+
+@contextmanager
+def run_path(symbol):
+    global __fold_dir
+    root = __symbol_dir(symbol)
+    previous = __fold_dir
+    try:
+        # Keep the original layout on first use and preserve existing results on reruns.
+        try:
+            os.makedirs(root)
+            directory = '.'
+        except FileExistsError:
+            directory = os.path.basename(tempfile.mkdtemp(prefix='run-', dir=root))
+        __fold_dir = '' if directory == '.' else directory
+        yield
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=root, delete=False) as f:
+            f.write(directory + '\n')
+        os.replace(f.name, os.path.join(root, 'current-run.txt'))
+    finally:
+        __fold_dir = previous
+
+
+def basepath(symbol: str) -> str:
+    base_dir = __symbol_dir(symbol)
+    if __fold_dir:
+        base_dir = os.path.join(base_dir, __fold_dir)
     if not os.path.exists(base_dir):
         os.makedirs(base_dir, exist_ok=True)
     return str(base_dir)
