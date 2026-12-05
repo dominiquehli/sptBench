@@ -47,8 +47,8 @@ def train_candidate(name, seed, train_X, train_y, device):
 def train_target(
         train_X: torch.Tensor,
         train_y: torch.Tensor,
-        test_X: torch.Tensor,
-        test_y: torch.Tensor,
+        selection_X: torch.Tensor,
+        selection_y: torch.Tensor,
         device: torch.device
 ) -> Tuple[
     Dict[str, nn.Module],
@@ -66,7 +66,7 @@ def train_target(
     if not callable(__xfunc_global_measure):
         raise ValueError(f'Unknown regression measure {measure!r}')
 
-    actuals = test_y.cpu().numpy().tolist()
+    actuals = selection_y.cpu().numpy().tolist()
 
     best: Dict[str, Dict[str, Any]] = {
         target: {
@@ -88,9 +88,9 @@ def train_target(
             seed = None if __xtrain_random_seed is None else __xtrain_random_seed + trial
             model = train_candidate(name, seed, train_X, train_y, device)
             if __protocol == 'static':
-                current_preds = predict_frozen(model, test_X, device)
+                current_preds = predict_frozen(model, selection_X, device)
             else:
-                current_preds, _ = __train_incremental(model, train_X, train_y, test_X, test_y, device)
+                current_preds, _ = __train_incremental(model, train_X, train_y, selection_X, selection_y, device)
 
             for idx, target in enumerate(TARGETS):
                 y_actl = [row[idx] for row in actuals]

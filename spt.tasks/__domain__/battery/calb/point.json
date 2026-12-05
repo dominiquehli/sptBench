@@ -20,7 +20,7 @@
   "__xtrain_normalizer": "standard",
   "__xtrain_random_round": 3,
   "__xtrain_split_train": 390,
-  "__xtrain_split_test": 100,
+  "__xtrain_split_selection": 100,
   "__xtrain_random_seed": 24,
   "__xtrain_pseudo_label": true,
   "CLUSTERS": [

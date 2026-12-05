@@ -24,7 +24,7 @@
   "__xtrain_random_seed": 24,
   "__xtrain_pseudo_label": true,
   "__xtrain_split_train": 215,
-  "__xtrain_split_test": 20,
+  "__xtrain_split_selection": 20,
   "CLUSTERS": [
     "o10",
     "c10",

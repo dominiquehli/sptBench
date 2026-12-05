@@ -18,7 +18,7 @@ from spt.__xfunc__.regression.dataset import normalize
 
 __domain_module = importlib.import_module(f'spt.__xfunc__.regression.{__domain}')
 __load = getattr(__domain_module, spt.task.xfunc.__xfunc_domain_dataset_load_data)
-__phases = (('train', 'train'), ('test', 'test'), ('validation', 'eval'))
+__phases = (('train', 'train'), ('selection', 'selection'), ('validation', 'eval'))
 
 
 def dataset_splits(symbol):
@@ -65,13 +65,13 @@ def __partition(meta, records, split, valid):
         actual[prefix] = keys
         if phase != 'train':
             meta[prefix + '_actuals'] = {t: records.loc[keys, t].tolist() for t in TARGETS}
-    meta.update(keys=actual['test'], eval_keys=actual['eval'])
+    meta.update(selection_keys=actual['selection'], eval_keys=actual['eval'])
     return actual
 
 
 def __check_origins(step, sample, fit_end):
     last_label = sample['train_keys'][-1]
-    for phase in ('test', 'eval'):
+    for phase in ('selection', 'eval'):
         for origin, label in zip(sample[phase + '_origins'], sample[phase + '_keys']):
             if last_label > origin:
                 raise ValueError(f'STEP={step}: observed label {last_label} is later than prediction origin {origin}')
@@ -81,7 +81,7 @@ def __check_origins(step, sample, fit_end):
 
 
 def __temporal(symbol, records, split, meta):
-    fit_end = records.index[split['test'][0] - max(STEPS)]
+    fit_end = records.index[split['selection'][0] - max(STEPS)]
     clusters = __domain_module.create_clusters(symbol, fit_end)
     symbols = list(dict.fromkeys(key for group in clusters.values() for key in group))
     for cluster in CLUSTERS:
@@ -132,13 +132,13 @@ def __static(records, split, meta):
     meta.update(state, fit_keys=actual['train'], features={'0': FEATURES})
     data = {0: {'w1': __static_tensors(scaled, actual)}}
     if __xtrain_refit:
-        keys = actual['train'] + actual['test'] + actual['eval']
+        keys = actual['train'] + actual['selection'] + actual['eval']
         data['refit_raw'] = torch.from_numpy(observed.loc[keys].to_numpy(dtype='float64'))
     return {'s0': data}
 
 
 def static_refit_data(meta, tensor_step):
-    fit_keys = meta['fit_keys'] + meta['keys']
+    fit_keys = meta['fit_keys'] + meta['selection_keys']
     keys = fit_keys + meta['eval_keys']
     observed = pd.DataFrame(tensor_step['refit_raw'].numpy(), index=keys, columns=meta['normalizer']['columns'])
     scaled, state = normalize(observed, observed.loc[fit_keys], TARGETS)
@@ -166,7 +166,7 @@ def dataset_create(symbol, fold=None):
             raise ValueError('Pass an explicit fold to dataset_create for multi-fold experiments')
     records, groups, split = fold
     info = dict(split, planned_counts={}, actual_counts={}, actual_positions={})
-    info['keys'] = {p: records.index.take(split[p]).tolist() for p in ('train', 'test', 'validation', 'unused')}
+    info['keys'] = {p: records.index.take(split[p]).tolist() for p in ('train', 'selection', 'validation', 'unused')}
     if groups is not None:
         info['groups'] = {p: [groups[i] for i in split[p]] for p in info['keys']}
         info['group_counts'] = {p: len(set(ids)) for p, ids in info['groups'].items()}

@@ -69,8 +69,8 @@ def __train_incremental(
         model: nn.Module,
         train_X: torch.Tensor,
         train_y: torch.Tensor,
-        test_X: torch.Tensor,
-        test_y: torch.Tensor,
+        next_X: torch.Tensor,
+        next_y: torch.Tensor,
         device: torch.device
 ) -> Tuple[
     list,
@@ -86,18 +86,18 @@ def __train_incremental(
     preds = []
     actls = []
 
-    for i in range(len(test_X)):
-        y_i = test_y[i]
+    for i in range(len(next_X)):
+        y_i = next_y[i]
 
         model.eval()
         __flatten_parameters(model)
         with torch.no_grad():
-            pred = model(test_X[i:i + 1].to(device)).cpu().numpy()[0]
+            pred = model(next_X[i:i + 1].to(device)).cpu().numpy()[0]
         preds.append(pred.tolist())
         actls.append(y_i.cpu().numpy().tolist())
 
-        X_hist.append(test_X[i])
-        y_hist.append(test_y[i])
+        X_hist.append(next_X[i])
+        y_hist.append(next_y[i])
         loader = DataLoader(
             TensorDataset(torch.stack(X_hist), torch.stack(y_hist)),
             batch_size=__xtrain_batch,

@@ -16,7 +16,7 @@ def output_point_predictions(symbol, meta, step, global_actls, global_best_preds
                              global_best_final_preds, eval_actls=None, eval_preds=None):
     model_dir = get_model_dir(symbol)
     prefix = f'{symbol}_p{step}'
-    phases = [('m', 'error', meta['keys'], global_actls, global_best_preds)]
+    phases = [('m', 'error', meta['selection_keys'], global_actls, global_best_preds)]
     if eval_preds is not None:
         phases.append(('eval', 'eval_error', meta['eval_keys'], eval_actls, eval_preds))
 

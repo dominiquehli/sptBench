@@ -49,7 +49,7 @@ def merge_data(symbol: str, data: Dict[str, pd.DataFrame], split):
         for key, df in data.items()
     }
     start = split['train'][0] - max(WINDOWS) - max(STEPS) + 1
-    end = (split['validation'] or split['test'])[-1]
+    end = (split['validation'] or split['selection'])[-1]
     index = axis[start:end + 1]
     first = data[symbol].first_valid_index()
     if first is None or index[0] < first:
@@ -66,7 +66,7 @@ def merge_data(symbol: str, data: Dict[str, pd.DataFrame], split):
         merged.loc[merged.index < first, list(cols.values())] = np.nan
 
     target_cols = [feature_map[symbol][target] for target in TARGETS]
-    fit_end = axis[split['test'][0] - max(STEPS)]
+    fit_end = axis[split['selection'][0] - max(STEPS)]
     merged = merged.loc[index]
     observed = observed.loc[index]
     fit = observed.loc[:fit_end]
@@ -76,7 +76,7 @@ def merge_data(symbol: str, data: Dict[str, pd.DataFrame], split):
     valid = observed[target_cols].notna().all(axis=1)
     for step in STEPS:
         valid &= inputs_valid.shift(step, fill_value=False)
-    planned = split['train'] + split['test'] + split['validation']
+    planned = split['train'] + split['selection'] + split['validation']
     labels = [int(axis[i]) for i in planned if valid.at[axis[i]]]
     meta.update(end=int(index[-1]), time_keys=index.tolist(), label_keys=labels,
                 fit_end=int(fit_end), fit_keys=fit.index.tolist(), feature_map=feature_map)

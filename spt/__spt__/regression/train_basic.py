@@ -44,11 +44,11 @@ def __process_cluster_window(args):
 
     train_X = tensor_data['train_X'].float()
     train_y = tensor_data['train_y'].float()
-    test_X = tensor_data['test_X'].float()
-    test_y = tensor_data['test_y'].float()
+    selection_X = tensor_data['selection_X'].float()
+    selection_y = tensor_data['selection_y'].float()
 
     best_models, best_names, best_mses, best_preds, _, best_trials = train_target(
-        train_X, train_y, test_X, test_y, device
+        train_X, train_y, selection_X, selection_y, device
     )
 
     for target in TARGETS:
@@ -150,8 +150,8 @@ def __temporal(symbol, step, meta, tensor_step, global_best_models, global_best_
             __set_seed(best['seed'])
             preds, _ = __train_incremental(
                 best['model'],
-                torch.cat((tensor_data['train_X'], tensor_data['test_X'])).float(),
-                torch.cat((tensor_data['train_y'], tensor_data['test_y'])).float(),
+                torch.cat((tensor_data['train_X'], tensor_data['selection_X'])).float(),
+                torch.cat((tensor_data['train_y'], tensor_data['selection_y'])).float(),
                 tensor_data['eval_X'].float(), tensor_data['eval_y'].float(), device
             )
             eval_preds[target] = [row[idx] for row in preds]
@@ -170,12 +170,12 @@ def __temporal(symbol, step, meta, tensor_step, global_best_models, global_best_
         if __xtrain_pseudo_label:
             train_X = tensor_data['train_X'].float()
             train_y = tensor_data['train_y'].float()
-            test_X = tensor_data['test_X'].float()
-            test_y = tensor_data['test_y'].float()
+            selection_X = tensor_data['selection_X'].float()
+            selection_y = tensor_data['selection_y'].float()
             X_rest = tensor_data['X_rest'].float()
 
-            X_hist = list(train_X) + list(test_X)
-            y_hist = list(train_y) + list(test_y)
+            X_hist = list(train_X) + list(selection_X)
+            y_hist = list(train_y) + list(selection_y)
             if meta['eval_keys']:
                 X_hist.extend(tensor_data['eval_X'].float())
                 y_hist.extend(tensor_data['eval_y'].float())
@@ -225,7 +225,7 @@ def __temporal(symbol, step, meta, tensor_step, global_best_models, global_best_
         evaluation = {'eval_actls': meta['eval_actuals'], 'eval_preds': eval_preds}
     for values in outputs:
         inverse_predictions(meta, values)
-    global_actls = meta['test_actuals']
+    global_actls = meta['selection_actuals']
 
     __xfunc_domain = importlib.import_module(f'spt.__xfunc__.regression.{spt.task.cfg.__domain}')
     __xfunc_domain_output = getattr(__xfunc_domain, spt.task.xfunc.__xfunc_domain_output)

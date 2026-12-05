@@ -10,7 +10,7 @@ def __count(value, name, minimum):
 
 
 def split_records(size, protocol, options, groups=None, history=0):
-    """Yield disjoint train, test and validation positions in the original record axis."""
+    """Yield disjoint train, selection and validation positions in the original record axis."""
     __count(size, 'record_count', 1)
     __count(history, 'history', 0)
     if history and protocol != 'temporal':
@@ -24,11 +24,11 @@ def split_records(size, protocol, options, groups=None, history=0):
     if protocol not in ('static', 'temporal') or (protocol == 'temporal' and not ordered):
         raise ValueError(f'Incompatible protocol {protocol!r} and split {kind!r}')
 
-    allowed = {'type', 'rounds', 'seed', 'train', 'test', 'validation'}
+    allowed = {'type', 'rounds', 'seed', 'train', 'selection', 'validation'}
     if grouped:
-        allowed.add('test_groups')
-        if options.get('test') is not None:
-            raise ValueError(f'{kind} requires split_test_groups instead of a record quota')
+        allowed.add('selection_groups')
+        if options.get('selection') is not None:
+            raise ValueError(f'{kind} requires split_selection_groups instead of a record quota')
     if kind == 'group':
         allowed.update(('train_groups', 'validation_groups'))
         if any(options.get(key) is not None for key in ('train', 'validation')):
@@ -57,10 +57,10 @@ def split_records(size, protocol, options, groups=None, history=0):
         units = positions
 
     suffix = '_groups' if grouped else ''
-    test = __count(options.get('test' + suffix), 'test' + suffix, 1)
+    selection = __count(options.get('selection' + suffix), 'selection' + suffix, 1)
     if cross:
         folds = __count(options.get('folds', 5), 'folds', 2)
-        if folds > len(units) or len(units) - (len(units) + folds - 1) // folds <= test:
+        if folds > len(units) or len(units) - (len(units) + folds - 1) // folds <= selection:
             raise ValueError('Insufficient records or groups for cross-validation and selection')
         for key in ('train', 'validation'):
             if options.get(key) is not None:
@@ -68,14 +68,14 @@ def split_records(size, protocol, options, groups=None, history=0):
     else:
         train = __count(options.get('train' + suffix), 'train' + suffix, 1)
         validation = __count(options.get('validation' + suffix, 0), 'validation' + suffix, 0)
-        length = train + test + validation
+        length = train + selection + validation
         if length > len(units):
             raise ValueError(f'Split needs {length} eligible records or groups, found {len(units)}')
 
-    def partition(train_units, test_units, validation_units, round_idx, fold, unused=()):
+    def partition(train_units, selection_units, validation_units, round_idx, fold, unused=()):
         result = {'type': kind, 'protocol': protocol, 'round': round_idx, 'fold': fold,
                   'split_seed': seed + round_idx}
-        for key, part in [('train', train_units), ('test', test_units),
+        for key, part in [('train', train_units), ('selection', selection_units),
                           ('validation', validation_units), ('unused', unused)]:
             if grouped:
                 result[key] = [pos for group in part for pos in members[group]]
@@ -97,15 +97,15 @@ def split_records(size, protocol, options, groups=None, history=0):
             starts = range(0, len(units) - length + 1, advance)
         for fold, start in enumerate(starts):
             cut = start + train
-            yield partition(units[0 if expanding else start:cut], units[cut:cut + test],
-                            units[cut + test:start + length], 0, fold)
+            yield partition(units[0 if expanding else start:cut], units[cut:cut + selection],
+                            units[cut + selection:start + length], 0, fold)
         return
 
     for round_idx in range(rounds):
         order = list(units)
         Random(seed + round_idx).shuffle(order)
         if not cross:
-            cut = train + test
+            cut = train + selection
             yield partition(order[:train], order[train:cut], order[cut:length],
                             round_idx, 0, order[length:])
             continue
@@ -114,5 +114,5 @@ def split_records(size, protocol, options, groups=None, history=0):
         for fold in range(folds):
             end = start + width + int(fold < extra)
             dev = order[:start] + order[end:]
-            yield partition(dev[test:], dev[:test], order[start:end], round_idx, fold)
+            yield partition(dev[selection:], dev[:selection], order[start:end], round_idx, fold)
             start = end

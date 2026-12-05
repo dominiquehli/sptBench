@@ -17,7 +17,7 @@
   "__xtrain_random_round": 1,
   "__xtrain_random_seed": 24,
   "__xtrain_split_train": 29,
-  "__xtrain_split_test": 6,
+  "__xtrain_split_selection": 6,
   "_INDEX": "Date",
   "CLUSTERS": [
     0

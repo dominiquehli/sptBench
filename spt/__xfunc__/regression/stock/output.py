@@ -41,7 +41,7 @@ def output_day_predictions(
     __xfunc_domain_plot_recovery = getattr(__xfunc_domain, f'{spt.task.xfunc.__xfunc_domain_plot}_recovery')
 
     end = meta['end']
-    keys = meta['keys']
+    selection_keys = meta['selection_keys']
     max_values = meta['max_values']
     min_values = meta['min_values']
 
@@ -49,7 +49,7 @@ def output_day_predictions(
 
     adjusted_records = []
     mse = {target: global_best_models[target]['mse'] for target in TARGETS}
-    for i in range(len(keys)):
+    for i in range(len(selection_keys)):
         actl = {target: global_actls[target][i] for target in TARGETS}
         pred = {target: global_best_preds[target][i] for target in TARGETS}
         adjusted_record, adjusted_tags = {}, ''
@@ -61,7 +61,7 @@ def output_day_predictions(
             global_best_preds[target][i] = value
         if adjusted_tags:
             adjusted_record_entry = {
-                'Key': keys[i],
+                'Key': selection_keys[i],
                 'Adjusted': adjusted_tags,
             }
             for target in adjusted_record.keys():
@@ -90,7 +90,7 @@ def output_day_predictions(
                 model_dir, f'_{target}_d{step}_{tag.lower()}_w{window}_{cluster}_{__mode}.png'
             )
             __xfunc_domain_plot(
-                keys,
+                selection_keys,
                 global_actls[target],
                 global_best_preds[target],
                 title=f'{target} Price (Mean Error: {pred_tmae:.2f} <=> {pred_tmae_pct:.2f}%)',
@@ -101,7 +101,7 @@ def output_day_predictions(
                 model_dir, f'_{target}_d{step}_{tag.lower()}_w{window}_{cluster}_{__mode}_recovery.png'
             )
             __xfunc_domain_plot_recovery(
-                keys,
+                selection_keys,
                 global_actls[target],
                 global_best_preds[target],
                 title=f'{target} Prediction Error (Price: {pred_tmae:.2f} <=> {pred_tmae_pct:.2f}%)',
@@ -116,7 +116,7 @@ def output_day_predictions(
                 model_dir, f'_Gap{left}Next{right}_d{step}_{tag.lower()}_w{window}_{cluster}_{__mode}.png'
             )
             __xfunc_domain_plot(
-                keys,
+                selection_keys,
                 [x * 100 for x in global_actls[target]],
                 [x * 100 for x in global_best_preds[target]],
                 title=f'{left} -> {right} Change (Mean Error: {pred_tmae * 100:.2f}%)',
@@ -149,7 +149,7 @@ def output_day_predictions(
 
     if global_best_preds:
         csv_file = os.path.join(model_dir, f'{symbol}_d{step}_m_{__mode}.csv')
-        save_predictions_to_csv(global_actls, global_best_preds, csv_file, TARGETS, key='Day', keys=keys)
+        save_predictions_to_csv(global_actls, global_best_preds, csv_file, TARGETS, key='Day', keys=selection_keys)
 
     if eval_preds is not None:
         eval_keys = meta['eval_keys']

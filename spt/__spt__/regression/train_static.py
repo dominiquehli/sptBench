@@ -14,7 +14,7 @@ from spt.task.regression import TARGETS, _INDEX, __xtrain_refit, __xtrain_epochs
 def finish_static(symbol, meta, tensor_step, winners, selection):
     model_dir = get_model_dir(symbol)
     inverse_predictions(meta, selection)
-    phases = [('selection', meta['keys'], meta['test_actuals'], selection)]
+    phases = [('selection', meta['selection_keys'], meta['selection_actuals'], selection)]
     state = meta
     if __xtrain_refit:
         state, batches = static_refit_data(meta, tensor_step)
