@@ -42,8 +42,11 @@ def dataset_splits(symbol):
                     raise ValueError(f'{symbol}: no observed history for {col!r}')
                 first = max(first, key)
         history = records.index.get_loc(first) + max(WINDOWS) + max(STEPS) - 1
-        if __xtrain_split.get('type', 'chronological') == 'chronological':
-            size = records.index.get_loc(records.last_valid_index()) + 1
+        if __xtrain_split.get('type', 'chronological') == 'chronological' and __xtrain_split.get('validation', 0) == 0:
+            valid_keys = records.index[records[TARGETS].notna().all(axis=1)]
+            if valid_keys.empty:
+                raise ValueError(f'{symbol}: no record with all targets observed before the cutoff')
+            size = records.index.get_loc(valid_keys[-1]) + 1
     for split in split_records(size, __protocol, __xtrain_split, groups, history):
         yield records, groups, split
 

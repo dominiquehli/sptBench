@@ -49,7 +49,7 @@ if os.path.isfile(SPT_TASK):
     task_file = os.path.abspath(SPT_TASK)
     SPT_TASK = os.path.splitext(os.path.basename(task_file))[0]
 else:
-    task_file = os.path.join(SPT_TASKS, f'{SPT_TASK}.json')
+    task_file = os.path.join(SPT_TASKS, SPT_TASK if SPT_TASK.endswith('.json') else f'{SPT_TASK}.json')
     if os.path.isabs(SPT_TASK) or not os.path.isfile(task_file):
         sys.exit(f'Task configuration file not found: {SPT_TASK!r} (task directory: {SPT_TASKS})')
 
