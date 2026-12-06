@@ -1,31 +1,29 @@
 #!/usr/bin/env python3
 
-import importlib
 import json
 import os.path
 
 import pandas as pd
 import torch
 
-import spt.task.xfunc
+from spt.task import xfunc
 from spt.split import split_records
-from spt.task.cfg import __domain, __mode, __protocol
+from spt.task.cfg import __mode, __protocol
 from spt.task.path import get_cluster_file, get_dataset_data_file, get_dataset_meta_file
 from spt.task.regression import CLUSTERS, FEATURES, FEATURES_ZFILL, STEPS, TARGETS, WINDOWS
 from spt.task.regression import __xtrain_refit, __xtrain_split
 from spt.__xfunc__.regression.dataset import normalize
 
 
-__domain_module = importlib.import_module(f'spt.__xfunc__.regression.{__domain}')
-__load = getattr(__domain_module, spt.task.xfunc.__xfunc_domain_dataset_load_data)
 __phases = (('train', 'train'), ('selection', 'selection'), ('validation', 'eval'))
 
 
 def dataset_splits(symbol):
+    load = xfunc.get_domain_xfunc(xfunc.__xfunc_domain_dataset_load_data)
     if __protocol == 'static':
-        records, groups = __load(symbol, [])
+        records, groups = load(symbol, [])
     else:
-        records = __load(symbol, [])[symbol]
+        records = load(symbol, [])[symbol]
         groups = None
     if records.index.has_duplicates:
         raise ValueError(f'{symbol}: duplicate record keys')
@@ -82,15 +80,19 @@ def __check_origins(step, sample, fit_end):
 
 def __temporal(symbol, records, split, meta):
     fit_end = records.index[split['selection'][0] - max(STEPS)]
-    clusters = __domain_module.create_clusters(symbol, fit_end)
+    create_clusters = xfunc.get_domain_xfunc('create_clusters')
+    clusters = create_clusters(symbol, fit_end)
     symbols = list(dict.fromkeys(key for group in clusters.values() for key in group))
     for cluster in CLUSTERS:
         if str(cluster) != '0':
             with open(get_cluster_file(symbol, cluster), 'w', encoding='utf-8') as f:
                 f.writelines(f'{key}\n' for key in clusters[str(cluster)])
-    frames = __load(symbol, symbols) if symbols else {symbol: records}
-    merge = getattr(__domain_module, spt.task.xfunc.__xfunc_domain_dataset_merge_data)
-    prepare = getattr(__domain_module, spt.task.xfunc.__xfunc_domain_dataset_prepare)
+    frames = {symbol: records}
+    if symbols:
+        load = xfunc.get_domain_xfunc(xfunc.__xfunc_domain_dataset_load_data)
+        frames = load(symbol, symbols)
+    merge = xfunc.get_domain_xfunc(xfunc.__xfunc_domain_dataset_merge_data)
+    prepare = xfunc.get_domain_xfunc(xfunc.__xfunc_domain_dataset_prepare)
     state, scaled = merge(symbol, frames, split)
     meta.update(state)
     actual = __partition(meta, records, split, set(meta['label_keys']))

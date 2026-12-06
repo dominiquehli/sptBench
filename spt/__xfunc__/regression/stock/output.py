@@ -1,16 +1,11 @@
-import importlib
 import os
 
 import pandas as pd
 
-import spt
-import spt.task.xfunc
+from spt.task import xfunc
 from spt.__spt__.regression.io import save_model_checkpoint, save_predictions_to_csv, save_errors_to_csv
 from spt.__xfunc__.measure import tmae, tmae_percent
-from spt.task.cfg import (
-    __domain,
-    __mode,
-)
+from spt.task.cfg import __mode
 from spt.task.path import (
     get_model_dir,
     get_result_dir,
@@ -34,11 +29,10 @@ def output_day_predictions(
         eval_actls=None,
         eval_preds=None,
 ) -> None:
-    __xfunc_domain = importlib.import_module(f'spt.__xfunc__.regression.{__domain}')
-    __xfunc_domain_adjust = None if not spt.task.xfunc.__xfunc_domain_adjust \
-        else getattr(__xfunc_domain, spt.task.xfunc.__xfunc_domain_adjust)
-    __xfunc_domain_plot = getattr(__xfunc_domain, spt.task.xfunc.__xfunc_domain_plot)
-    __xfunc_domain_plot_recovery = getattr(__xfunc_domain, f'{spt.task.xfunc.__xfunc_domain_plot}_recovery')
+    __xfunc_domain_adjust = None if not xfunc.__xfunc_domain_adjust \
+        else xfunc.get_domain_xfunc(xfunc.__xfunc_domain_adjust)
+    __xfunc_domain_plot = xfunc.get_domain_xfunc(xfunc.__xfunc_domain_plot)
+    __xfunc_domain_plot_recovery = xfunc.get_domain_xfunc(f'{xfunc.__xfunc_domain_plot}_recovery')
 
     end = meta['end']
     selection_keys = meta['selection_keys']

@@ -11,16 +11,6 @@ BENCH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
 SYMBOLS: Dict[str, str] = {}
 
 
-if os.getenv('SPT_GPU', 'true').lower() == 'true':
-    import torch
-
-    device = 'cuda' if torch.cuda.is_available() else 'cpu'
-    if device != 'cuda':
-        print()
-        print('CUDA not detected')
-        print()
-        sys.exit(1)
-
 SPT_BASE = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 SPT_MODE = ['basic']
 SPT_TASK = os.getenv('SPT_TASK', '')

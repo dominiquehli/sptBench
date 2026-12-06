@@ -1,4 +1,3 @@
-import importlib
 import json
 from concurrent.futures import ThreadPoolExecutor
 
@@ -6,7 +5,7 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
-import spt.task.xfunc
+from spt.task import xfunc
 from spt.__spt__.regression._train import __flatten_parameters, __set_seed, __train_epochs, __train_incremental
 from spt.__spt__.regression._train_target_basic import train_target
 from spt.__xfunc__.measure import tmae
@@ -20,7 +19,7 @@ from spt.task.path import (
     get_dataset_data_file,
     get_dataset_meta_file,
 )
-from spt.task.regression import CLUSTERS, FEATURES, TARGETS, WINDOWS
+from spt.task.regression import CLUSTERS, FEATURES, TARGETS, WINDOWS, device
 from spt.task.regression import (
     __xtrain_batch,
     __xtrain_epochs_warm,
@@ -38,14 +37,13 @@ def __process_cluster_window(args):
     symbol, step, cluster, window, tag, meta, tensor_step = args
     print(f'    --> {symbol}: step={step} cluster={cluster} window={window} tag={tag}')
 
-    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
     tensor_data = tensor_step[cluster][f'w{window}'][tag]
 
-    train_X = tensor_data['train_X'].float()
-    train_y = tensor_data['train_y'].float()
-    selection_X = tensor_data['selection_X'].float()
-    selection_y = tensor_data['selection_y'].float()
+    train_X = tensor_data['train_X']
+    train_y = tensor_data['train_y']
+    selection_X = tensor_data['selection_X']
+    selection_y = tensor_data['selection_y']
 
     best_models, best_names, best_mses, best_preds, _, best_trials = train_target(
         train_X, train_y, selection_X, selection_y, device
@@ -118,7 +116,7 @@ def train_basic(symbol: str, step: int):
 
     for best in global_best_models.values():
         best['experiment'] = {key: meta['split'][key] for key in ('protocol', 'type', 'round', 'fold', 'split_seed')}
-        best['experiment'].update(selection_score=best['mse'], measure=spt.task.xfunc.__xfunc_global_measure)
+        best['experiment'].update(selection_score=best['mse'], measure=xfunc.__xfunc_global_measure)
 
     if __protocol == 'static':
         from .train_static import finish_static
@@ -140,7 +138,6 @@ def __temporal(symbol, step, meta, tensor_step, global_best_models, global_best_
     global_best_target_preds = {target: [] for target in TARGETS}
     criterion = nn.HuberLoss(delta=__xtrain_loss_function_param) if __xtrain_loss_function == 'huber' \
         else nn.MSELoss()
-    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
     eval_preds = {}
     if meta['eval_keys']:
@@ -227,8 +224,7 @@ def __temporal(symbol, step, meta, tensor_step, global_best_models, global_best_
         inverse_predictions(meta, values)
     global_actls = meta['selection_actuals']
 
-    __xfunc_domain = importlib.import_module(f'spt.__xfunc__.regression.{spt.task.cfg.__domain}')
-    __xfunc_domain_output = getattr(__xfunc_domain, spt.task.xfunc.__xfunc_domain_output)
+    __xfunc_domain_output = xfunc.get_domain_xfunc(xfunc.__xfunc_domain_output)
 
     __xfunc_domain_output(
         symbol,

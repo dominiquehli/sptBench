@@ -5,8 +5,13 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, TensorDataset
 
+from spt.__spt__.model.pool import MODELS as MODEL_POOL
+from spt.__spt__.model.backend import _predict_torch, _flatten_parameters as __flatten_parameters
 from spt.task.regression import (
     __xtrain_batch,
+    __xtrain_epochs_cold,
+    __xtrain_epochs_cold_loss_delta,
+    __xtrain_epochs_cold_patience,
     __xtrain_epochs_warm,
     __xtrain_epochs_warm_loss_delta,
     __xtrain_epochs_warm_patience,
@@ -22,12 +27,6 @@ def __set_seed(seed):
         torch.use_deterministic_algorithms(True)
         torch.backends.cudnn.benchmark = False
         torch.manual_seed(seed)
-
-
-def __flatten_parameters(model):
-    flatten = getattr(model, 'flatten_parameters', None)
-    if callable(flatten):
-        flatten()
 
 
 def __train_epochs(
@@ -63,6 +62,25 @@ def __train_epochs(
             if epochs_no_improve >= patience:
                 break
     return model
+
+
+def train_candidate(name, seed, train_X, train_y, device):
+    criterion = nn.HuberLoss(delta=__xtrain_loss_function_param) if __xtrain_loss_function == 'huber' \
+        else nn.MSELoss()
+    __set_seed(seed)
+    model = MODEL_POOL[name](train_X.shape[2], train_y.shape[1], train_X.shape[1]).to(device)
+    loader = DataLoader(TensorDataset(train_X, train_y), batch_size=__xtrain_batch, shuffle=True, pin_memory=True)
+    optim = torch.optim.Adam(model.parameters(), lr=__xtrain_learning_rate)
+    return __train_epochs(
+        model,
+        loader,
+        criterion,
+        optim,
+        device,
+        epochs=__xtrain_epochs_cold,
+        loss_delta=__xtrain_epochs_cold_loss_delta,
+        patience=__xtrain_epochs_cold_patience,
+    )
 
 
 def __train_incremental(
@@ -120,9 +138,4 @@ def __train_incremental(
 
 
 def predict_frozen(model, X, device):
-    model.eval()
-    with torch.no_grad():
-        predictions = []
-        for batch in X.split(__xtrain_batch):
-            predictions.extend(model(batch.to(device)).cpu().tolist())
-        return predictions
+    return _predict_torch(model, X, device, __xtrain_batch).tolist()

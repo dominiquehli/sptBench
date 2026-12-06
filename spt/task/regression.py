@@ -1,4 +1,8 @@
 
+import os
+
+import torch
+
 from spt.__spt__.model.pool import DEFAULT_MODELS, MODELS as MODEL_POOL
 from .cfg import __cfg, __mode, __protocol
 
@@ -59,6 +63,16 @@ if not isinstance(MODELS, list) or not MODELS or any(not isinstance(m, str) or m
     raise ValueError(f'MODELS must be a non-empty list of registered names from {list(MODEL_POOL)}')
 if len(set(MODELS)) != len(MODELS):
     raise ValueError('Duplicate names in MODELS')
+
+for name in MODELS:
+    if __protocol not in MODEL_POOL[name].protocols:
+        raise ValueError(f'Model {name!r} does not support protocol {__protocol!r}')
+
+device = torch.device('cpu')
+if any(MODEL_POOL[name].backend == 'torch' for name in MODELS):
+    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    if device.type != 'cuda' and os.getenv('SPT_GPU', 'true').lower() == 'true':
+        raise SystemExit('CUDA not detected')
 
 CLUSTERS = None if not __cfg.get('CLUSTERS') else __cfg['CLUSTERS']
 FEATURES = None if not __cfg.get('FEATURES') else __cfg['FEATURES']

@@ -5,9 +5,8 @@ import os
 import numpy as np
 import pandas as pd
 import torch
-from torch import nn
 
-from spt.__spt__.model.pool import MODELS
+from spt.__spt__.model.backend import load_model, model_metadata, save_model
 
 
 def save_model_checkpoint(
@@ -33,11 +32,15 @@ def save_model_checkpoint(
 ):
     base_name = f"{target}_s{step}_w{window}_{cluster}_{tag.lower()}_{model_name.replace(':', '-')}"
     meta_file = os.path.join(model_dir, f"{base_name}.json")
-    model_file = os.path.join(model_dir, f"{base_name}.pt")
-
-    torch.save(model.state_dict(), model_file)
+    backend_meta = model_metadata(model_name, model)
+    model_file = f"{base_name}.{backend_meta['model_format']}"
+    save_model(model_name, model, os.path.join(model_dir, model_file))
 
     meta = {
+        **backend_meta,
+        'model_files': [model_file],
+        'input_shape': [window, len(features)],
+        'output_size': len(targets),
         'step': step,
         'window': window,
         'cluster': cluster,
@@ -49,14 +52,13 @@ def save_model_checkpoint(
         'scaler': {'max': max_values, 'min': min_values},
         'model_name': model_name,
         'train_parameters': {
-            'lr': lr,
-            'epochs': epochs,
-            'epochs_retrain': epochs_retrain,
             'seed': seed,
             'trial': trial,
             'pseudo_label': pseudo_label
         }
     }
+    if meta['backend'] == 'torch':
+        meta['train_parameters'].update(lr=lr, epochs=epochs, epochs_retrain=epochs_retrain)
     if normalizer is not None:
         meta['normalizer'] = normalizer
     if experiment is not None:
@@ -82,20 +84,17 @@ def save_errors_to_csv(errors, path, targets):
         writer.writerow(errors[target] for target in targets)
 
 
-def load_model_checkpoint(path_prefix: str) -> tuple[nn.Module, dict]:
-    pt_path = path_prefix + ".pt"
+def load_model_checkpoint(path_prefix: str) -> tuple[object, dict]:
     json_path = path_prefix + ".json"
 
     with open(json_path, "r", encoding="utf-8") as f:
         meta = json.load(f)
 
     model_name = meta['model_name']
-    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-    net = MODELS[model_name](meta['dimensions'], len(meta['targets']), meta['window']).to(device)
-    state_dict = torch.load(pt_path, map_location=device, weights_only=True)
-    net.load_state_dict(state_dict)
-    net.eval()
-
+    backend = meta.get('backend', 'torch')
+    device = torch.device('cuda' if backend == 'torch' and torch.cuda.is_available() else 'cpu')
+    path = f"{path_prefix}.{meta.get('model_format', 'pt')}"
+    net = load_model(model_name, path, meta, device)
     return net, meta
 
 
