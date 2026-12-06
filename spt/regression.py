@@ -3,6 +3,7 @@ import time
 
 import spt.task.path
 import spt.task.regression
+from spt.__spt__.regression._candidates import candidate_output
 
 
 def __flatten(x):
@@ -42,10 +43,11 @@ def regress(symbol: str):
     __train_module = getattr(__train_module, f'train_{spt.task.cfg.__mode}')
 
     results = []
-    for step in spt.task.regression.STEPS:
-        print(f'-> {symbol}: {spt.task.cfg.__mode.lower()} model training (step={step}) ...')
-        start_time = time.time()
-        results.extend(__train_module(symbol, step) or [])
-        elapsed = time.time() - start_time
-        print(f'=> {symbol}: {spt.task.cfg.__mode.lower()} model training done (step={step}) in {elapsed:.2f} seconds')
+    with candidate_output(symbol) as allocate:
+        for step in spt.task.regression.STEPS:
+            print(f'-> {symbol}: {spt.task.cfg.__mode.lower()} model training (step={step}) ...')
+            start_time = time.time()
+            results.extend(__train_module(symbol, step, allocate) or [])
+            elapsed = time.time() - start_time
+            print(f'=> {symbol}: {spt.task.cfg.__mode.lower()} model training done (step={step}) in {elapsed:.2f} seconds')
     return results

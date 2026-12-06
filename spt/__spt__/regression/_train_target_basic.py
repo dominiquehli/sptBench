@@ -1,10 +1,12 @@
 from math import isfinite
+from time import perf_counter
 from typing import Dict, Tuple, Any
 
 import torch
 
 from spt.task import xfunc
 from spt.__spt__.model.backend import copy_model, fit_model, predict_model
+from spt.__spt__.model.pool import MODELS as MODEL_POOL
 from spt.__spt__.regression._train import __train_incremental, train_candidate
 from spt.task.cfg import __protocol
 from spt.task.regression import MODELS, TARGETS
@@ -20,7 +22,8 @@ def train_target(
         train_y: torch.Tensor,
         selection_X: torch.Tensor,
         selection_y: torch.Tensor,
-        device: torch.device
+        device: torch.device,
+        record_candidate=None
 ) -> Tuple[
     Dict[str, object],
     Dict[str, str],
@@ -56,18 +59,27 @@ def train_target(
         best_current_preds: Dict[str, list] = {}
         best_current_trials: Dict[str, int] = {}
 
-        for trial in range(__xtrain_random_round):
+        rounds = __xtrain_random_round if MODEL_POOL[name].stochastic else 1
+        for trial in range(rounds):
             seed = None if __xtrain_random_seed is None else __xtrain_random_seed + trial
+            if record_candidate is not None:
+                start = perf_counter()
             model = fit_model(name, train_X, train_y, seed, device)
+            if record_candidate is not None:
+                fit_seconds = perf_counter() - start
             if __protocol == 'static':
                 current_preds = predict_model(name, model, selection_X, device, __xtrain_batch).tolist()
             else:
                 current_preds, _ = __train_incremental(model, train_X, train_y, selection_X, selection_y, device)
 
+            if record_candidate is not None:
+                record_target = record_candidate(name, trial, seed, measure, fit_seconds, actuals, current_preds)
             for idx, target in enumerate(TARGETS):
                 y_actl = [row[idx] for row in actuals]
                 y_pred = [row[idx] for row in current_preds]
                 mse = __xfunc_global_measure(y_actl, y_pred)
+                if record_candidate is not None:
+                    record_target(idx, target, mse)
                 if isfinite(mse) and mse < best_current_mse[target]:
                     best_current_mse[target] = mse
                     best_current_model[target] = copy_model(name, model)

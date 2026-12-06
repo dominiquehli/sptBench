@@ -1,4 +1,5 @@
 import json
+from itertools import repeat
 from concurrent.futures import ThreadPoolExecutor
 
 import torch
@@ -9,6 +10,7 @@ from spt.task import xfunc
 from spt.__spt__.regression._train import __flatten_parameters, __set_seed, __train_epochs, __train_incremental
 from spt.__spt__.regression._train_target_basic import train_target
 from spt.__xfunc__.measure import tmae
+from ._candidates import candidate_output, candidate_writer
 from .io import inverse_predictions
 from spt.task.cfg import (
     __mode,
@@ -33,7 +35,7 @@ from spt.task.regression import (
 )
 
 
-def __process_cluster_window(args):
+def __process_cluster_window(args, shard=None):
     symbol, step, cluster, window, tag, meta, tensor_step = args
     print(f'    --> {symbol}: step={step} cluster={cluster} window={window} tag={tag}')
 
@@ -45,9 +47,10 @@ def __process_cluster_window(args):
     selection_X = tensor_data['selection_X']
     selection_y = tensor_data['selection_y']
 
-    best_models, best_names, best_mses, best_preds, _, best_trials = train_target(
-        train_X, train_y, selection_X, selection_y, device
-    )
+    with candidate_writer(shard, step, cluster, window, tag, meta) as record:
+        best_models, best_names, best_mses, best_preds, _, best_trials = train_target(
+            train_X, train_y, selection_X, selection_y, device, record
+        )
 
     for target in TARGETS:
         print(f'    --> {symbol}: '
@@ -66,7 +69,7 @@ def __process_cluster_window(args):
     )
 
 
-def train_basic(symbol: str, step: int):
+def train_basic(symbol: str, step: int, allocate=None):
     meta = json.load(open(get_dataset_meta_file(symbol), 'r', encoding='utf-8'))
     tensor_step = torch.load(get_dataset_data_file(symbol))[__mode][f's{step}']
 
@@ -88,11 +91,13 @@ def train_basic(symbol: str, step: int):
     else:
         threads = len(WINDOWS) if not __threads else min(len(CLUSTERS) * len(WINDOWS), __threads)
 
-    if __xtrain_random_seed is not None:
-        results = [__process_cluster_window(args) for args in tasks]
-    else:
-        with ThreadPoolExecutor(max_workers=threads) as executor:
-            results = list(executor.map(__process_cluster_window, tasks))
+    with candidate_output(symbol, allocate) as new_shard:
+        shards = [new_shard() for _ in tasks] if new_shard is not None else repeat(None)
+        if __xtrain_random_seed is not None:
+            results = list(map(__process_cluster_window, tasks, shards))
+        else:
+            with ThreadPoolExecutor(max_workers=threads) as executor:
+                results = list(executor.map(__process_cluster_window, tasks, shards))
 
     for (cluster, window, tag, best_models, best_names, best_mses, best_preds, best_trials) in results:
         for target in TARGETS:

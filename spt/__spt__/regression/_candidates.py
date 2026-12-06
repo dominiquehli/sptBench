@@ -1,0 +1,85 @@
+import csv
+from contextlib import contextmanager
+from itertools import count
+from pathlib import Path
+from shutil import copyfileobj
+from tempfile import TemporaryDirectory
+
+from spt.__spt__.model.pool import MODELS
+from spt.task.cfg import __protocol
+from spt.task.path import get_model_dir
+from spt.task.regression import __xtrain_save_candidates
+
+
+__scores = ('candidate_id', 'step', 'cluster', 'window', 'tag', 'model_name', 'backend', 'trial',
+            'seed', 'target', 'selection_measure', 'selection_score', 'fit_seconds')
+__predictions = ('candidate_id', 'target', 'sample_key', 'actual', 'prediction')
+
+
+@contextmanager
+def candidate_output(symbol, allocate=None):
+    if allocate is not None or not __xtrain_save_candidates:
+        yield allocate
+        return
+
+    with TemporaryDirectory(prefix='spt-candidates-') as directory:
+        shards = []
+
+        def new_shard():
+            path = Path(directory) / str(len(shards) + 1)
+            shards.append(path)
+            return path
+
+        try:
+            yield new_shard
+        finally:
+            # Workers have closed their shards. Keep completed scores even if training raised.
+            if shards:
+                dest = Path(get_model_dir(symbol))
+                columns = __predictions + (('origin',) if __protocol == 'temporal' else ())
+                for kind, header in [('scores', __scores), ('predictions', columns)]:
+                    with (dest / f'candidate_{kind}.csv').open('w', encoding='utf-8', newline='') as output:
+                        csv.writer(output).writerow(header)
+                        for shard in shards:
+                            path = shard.with_suffix('.' + kind)
+                            if path.exists():
+                                with path.open(encoding='utf-8', newline='') as source:
+                                    copyfileobj(source, output)
+
+
+@contextmanager
+def candidate_writer(shard, step, cluster, window, tag, meta):
+    if shard is None:
+        yield None
+        return
+
+    if __protocol == 'temporal':
+        sample = meta['samples'][f's{step}'][f'w{window}']
+        keys, origins = sample['selection_keys'], sample.get('selection_origins')
+        if origins is None:
+            origins = (None,) * len(keys)
+    else:
+        keys, origins = meta['selection_keys'], None
+
+    with (shard.with_suffix('.scores').open('w', encoding='utf-8', newline='') as scores,
+          shard.with_suffix('.predictions').open('w', encoding='utf-8', newline='') as predictions):
+        score_csv, prediction_csv = csv.writer(scores), csv.writer(predictions)
+        sequence = count(1)
+
+        def candidate(name, trial, seed, measure, seconds, actuals, preds):
+            candidate_id = f'{shard.name}-{next(sequence)}'
+            identity = (candidate_id, step, cluster, window, tag, name, MODELS[name].backend, trial, seed)
+
+            def record(idx, target, score):
+                value = score.item() if hasattr(score, 'item') else score
+                score_csv.writerow((*identity, target, measure, value, seconds))
+                rows = ((candidate_id, target, key, actual[idx], pred[idx])
+                        for key, actual, pred in zip(keys, actuals, preds, strict=True))
+                if origins is None:
+                    prediction_csv.writerows(rows)
+                else:
+                    prediction_csv.writerows((*row, origin) for row, origin in zip(rows, origins, strict=True))
+
+            return record
+
+        yield candidate

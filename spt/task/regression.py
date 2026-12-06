@@ -57,6 +57,7 @@ __xtrain_pseudo_label = __cfg.get('__xtrain_pseudo_label', __protocol == 'tempor
 __xtrain_split = {key.removeprefix('__xtrain_split_'): value for key, value in __cfg.items()
                   if key.startswith('__xtrain_split_')}
 __xtrain_refit = __cfg.get('__xtrain_refit', False)
+__xtrain_save_candidates = __cfg.get('__xtrain_save_candidates', False)
 
 MODELS = __cfg.get('MODELS', DEFAULT_MODELS)
 if not isinstance(MODELS, list) or not MODELS or any(not isinstance(m, str) or m not in MODEL_POOL for m in MODELS):
@@ -132,6 +133,8 @@ __check_features()
 
 
 def __check_samples():
+    if type(__xtrain_save_candidates) is not bool:
+        raise ValueError('__xtrain_save_candidates must be a boolean')
     if type(__xtrain_pseudo_label) is not bool:
         raise ValueError('__xtrain_pseudo_label must be a boolean')
     if type(__xtrain_random_round) is not int or __xtrain_random_round <= 0:
