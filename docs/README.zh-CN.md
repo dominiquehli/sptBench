@@ -2,123 +2,152 @@
 
 [English](README.md) · [Français](README.fr.md) · 中文
 
-**面向时间序列预测与学习方法比较的声明式、模块化科研实验框架。**
+**面向时序预测与监督学习方法比较的声明式、模块化科研实验框架。**
 
-sptBench 的设计初衷是减少时间序列预测研究中的重复实验代码。研究者通过 JSON
-配置定义输入特征、历史窗口、关联序列组合、模型架构及随机初始化等实验因素，由统一的框架完成数据构造、模型训练、性能比较和评价，无需为每一种实验重新编写整套处理流程。
+sptBench 的设计初衷是将学习实验的定义与具体实现分离。研究者通过 JSON 任务配置描述数据表示、候选模型及评价协议，由统一的框架完成数据构造、模型训练、模型优选和评价，从而在不同应用领域中研究数据表示与学习方法，无需为每种实验重新编写整套处理流程。
 
-当前版本以数值回归、增量学习和逐目标模型优选为基础。金融时间序列与电池时间序列是现有的应用示例，展示了同一套学习机制在不同数据领域中的复用方式。sptBench
-同时为时间表示学习及协同学习的方法研究提供实验基础。
+当前版本支持时间序列与静态表格数据的数值回归，将 PyTorch 神经网络和 scikit-learn 模型纳入同一套逐目标模型优选机制。sptBench 尤其适用于将数据表示、学习方法和评价协议的选择本身作为科学问题的研究。
 
 ## 主要特性
 
-- **声明式实验配置：** 通过领域默认配置、命名特征子集和任务参数定义实验空间。
-- **模块化架构：** 将领域相关的数据准备与结果处理同可复用的模型及训练机制分离。
-- **灵活的输入输出：** 支持多变量输入、单变量或多变量回归输出，以及不同历史窗口和关联序列组合。
-- **系统化模型比较：** 支持 GRU、TCN 候选模型及多次随机初始化，针对每个预测目标独立选择表现最优的候选模型。
-- **增量学习：** 初始训练之后，按时间顺序执行预测、观察真实值和模型更新。
-- **独立序贯评价：** 在模型优选区间之后设置独立评价区间，评价过程中继续进行增量学习。
-- **实验可复现性：** 可配置的随机种子、整数时间索引、样本元数据、模型权重保存，以及保留数值精度的实验结果。
+- **声明式实验配置：** 通过命名特征子集、历史窗口、关联序列组合、模型配置及随机试验定义候选空间。
+- **模块化架构：** 领域函数（xfunc）与数据构造、学习及评价机制分离，各科研项目可独立提供自己的函数和任务文件。
+- **两种学习协议：** 时序增量预测，以及采用固定模型参数进行预测的静态监督学习，支持可选的重新拟合。
+- **灵活的数据划分与评价：** 支持顺序划分、滚动划分、随机划分、分组划分、K-Fold 和 Group K-Fold，模型优选与独立评价相互分离。
+- **异构模型优选：** 神经网络、线性模型、核方法、高斯过程和树集成模型使用共同的优选标准进行比较。
+- **高效执行：** 每次数据划分中，每个确定性模型配置只需训练一次；静态 CPU 候选支持并行计算与有序优选。
+- **实验可复现性：** 可配置的随机种子、整数记录键、划分与归一化元数据、模型保存，以及可选的完整候选评分和预测记录。
 
-## 架构与学习流程
+## 架构与候选空间
 
 ```mermaid
 flowchart TD
-    A[领域数据] --> C[数据集构造]
+    A[数据与领域函数] --> C[数据构造与划分]
     B[JSON 任务配置] --> C
     C --> D[候选模型空间]
-    D --> E[Cold 初始训练]
-    E --> F[Warm 全部候选模型增量训练]
-    F --> G[逐目标模型优选]
-    G --> H{是否启用独立评价}
-    H -- 是 --> I[选定模型增量评价]
-    H -- 否 --> J[可选的伪标签训练]
-    I --> J
-    J --> K[最终预测]
-    G --> L[优选阶段结果]
-    I --> M[独立评价结果]
-    K --> N[预测结果与模型权重]
+    D --> E[时序学习协议]
+    D --> F[静态学习协议]
+    E --> G[PyTorch]
+    F --> H[PyTorch 与 scikit-learn]
+    G --> I[逐目标模型优选]
+    H --> I
+    I --> J[独立评价]
+    I --> K[可选的完整候选记录]
+    J --> L[预测结果与模型保存]
 ```
 
-对于每个预测跨度，候选模型空间由关联序列组合、历史窗口长度、特征子集、已注册的模型配置和随机初始化轮次共同决定。每个候选模型独立训练，可以同时学习多个数值预测目标。训练完成后，根据配置指定的评价指标为每个目标分别选择最优候选模型，因此不同目标可以使用不同的模型。
+对于每个预测步长及数据划分，实验空间由关联序列组合、历史窗口长度、特征组合、模型配置和随机试验共同定义。框架分别训练各个候选模型，并依据配置的 Selection 评分对每个数值目标独立进行模型优选。因此，不同目标可以选择不同的数据表示、模型家族和随机初始化。
 
-通用学习机制采用形状为 `(batch, window, features)` 的定长输入张量，回归输出形状为 `(batch, targets)`。目前注册的模型架构为
-GRU 和 TCN，其他架构可以通过模型工厂接入。
+统一的数据接口采用 `(N, W, F)` 输入张量及 `(N, D)` 目标张量，其中 `N` 为样本数量，`W` 为窗口长度，`F` 为输入特征数量，`D` 为目标数量。scikit-learn 后端将每个输入窗口展开，并为每个目标分别拟合独立估计器；神经网络保留原生多输出结构。
 
-### 时间索引
+静态学习固定 `WINDOWS = [1]`、`STEPS = [0]`、`CLUSTERS = [0]`，候选空间由特征组合、模型及随机试验构成。确定性模型只执行一次试验。
 
-框架内部统一采用有序整数时间索引。其具体语义由数据领域决定：金融日线使用 `YYYYMMDD`，电池示例使用记录编号。这使样本的排序、对齐与具体的日历或物理时间含义相分离。
+## 学习协议
 
-`WINDOWS` 定义输入历史长度，`STEPS` 定义对应时间轴上的预测跨度。预测下一条记录与预测固定物理时间之后的观测值是不同的任务。
+三个数据划分阶段统一命名为 **Train（训练）**、**Selection（优选）** 和 **Validation（独立评价）**。模型优选仅依据 Selection 评分。学习协议决定各阶段如何使用数据。
 
-## 任务配置
+| 阶段 | 时序学习（`temporal`） | 静态学习（`static`） |
+|---|---|---|
+| Train | 对每个候选模型进行初始监督训练 | 拟合各个候选模型 |
+| Selection | 各候选依次预测、观察和更新；逐目标优选 | 固定参数进行预测；逐目标优选 |
+| 可选 Refit | — | 在 Train + Selection 上重新拟合获胜配置及归一化器 |
+| Validation | 仅获胜模型依次预测、观察和更新 | 固定模型参数进行独立评价 |
+| 最终阶段 | 可选伪标签训练，然后生成最终预测 | 保存获胜模型或重新拟合后的模型 |
 
-任务配置文件位于 `spt.tasks/`。配置按照以下顺序继承，后一级的显式定义覆盖前一级的默认值：
+时序学习采用序贯评价（prequential evaluation）：每次预测先于对应真实值的观察和模型更新。评价期间获胜模型的身份保持固定，但其参数可以继续演化。静态学习则采用参数固定的模型进行评价。启用静态 Refit 后，获胜配置使用选定的随机种子重新初始化，并基于 Train + Selection 重新拟合归一化器和模型。
 
-```text
-领域 / 数据类别 / 层级默认配置 → 模式默认配置 → 任务 JSON
-```
+时序学习使用有序整数时间键，例如金融日线的 `YYYYMMDD` 日期或电池测量的记录索引。`WINDOWS` 表示历史输入长度，`STEPS` 表示记录位置上的预测偏移量。因此，预测下一条记录并不意味着固定物理时间长度的预测。框架根据预测起点检查真实标签和归一化信息的可用时间。时序滚动划分使用 `STEPS = [1]`。
 
-列表和字典均按键整体替换，而非递归合并。`FEATURES_ALL` 显式定义完整的可用特征空间，`FEATURES`
-从中定义不同实验使用的输入特征子集；预测目标的选择独立于输入子集；当前回归实现要求目标变量同样定义在 `FEATURES_ALL` 中。
+## 数据划分与独立评价
 
-| 参数                    | 含义                                                                           |
-|-------------------------|--------------------------------------------------------------------------------|
-| `FEATURES_ALL`          | 当前任务的完整可用特征空间                                                     |
-| `FEATURES`              | 命名的输入特征子集（Feature Schema）                                           |
-| `TARGETS`               | 需要预测的数值变量                                                             |
-| `CLUSTERS`              | 候选关联序列组合；`0` 表示仅使用目标序列                                       |
-| `WINDOWS`               | 候选历史窗口长度                                                               |
-| `STEPS`                 | 预测跨度                                                                       |
-| `__xtrain_random_round` | 每组候选配置的随机初始化轮次                                                   |
-| `__xtrain_random_seed`  | 基础随机种子（股票任务默认为 `24`）；每轮种子为基础种子加轮次编号（从 0 开始） |
-| `__xtrain_samples`      | 构造数据集时使用的历史时间位置数量上限                                         |
-| `__xtrain_tail`         | Warm 增量训练及优选阶段的有标签样本数                                          |
-| `__xtrain_evaluation`   | 独立评价阶段的有标签样本数（`0` 表示关闭）                                     |
-| `__xtrain_pseudo_label` | 是否启用最终预测前的可选伪标签训练                                             |
+| `__xtrain_split_type` | 时序 | 静态 | 定义 |
+|---|:---:|:---:|---|
+| `chronological` | ✓ | ✓ | 在可用记录轴末端划分三个连续区间 |
+| `rolling` | ✓ | ✓ | 按顺序移动划分区间，Train 长度固定或逐步扩大 |
+| `random` | — | ✓ | 记录级随机留出，可重复划分 |
+| `group` | — | ✓ | 以完整对象组为单位进行留出，可重复划分 |
+| `kfold` | — | ✓ | 外层 Validation 折，其余记录用于 Train 和 Selection |
+| `group_kfold` | — | ✓ | 外层 Validation 折及内部 Selection 均以完整对象组为单位 |
 
-归一化方法（`__xtrain_normalizer`）和训练损失函数（`__xtrain_loss_function`）同样可以通过配置指定。当前支持的归一化方式包括
-`standard` 或 `default`（标准化）、`minmax`、`log1p` 和 `disable`，回归损失函数包括 `mse` 和 `huber`。
+分组划分时，同一 Group 的所有记录在一个 Fold 内属于同一数据分区。Group 可用于表示实验对象、受试者或其他具有内部相关性的单位。K-Fold 协议中，每个记录或对象组在每轮划分中被分配至外层 Validation 一次，之后再排除缺失数据。
 
-## 科研实验评价
-
-sptBench 将模型优选与选定模型的性能评价分开。启用独立评价后，有标签样本按时间顺序划分为三个连续区间：
-
-| 阶段       | 参与模型     | 目的                                             |
-|------------|--------------|--------------------------------------------------|
-| Cold       | 全部候选模型 | 初始监督训练                                     |
-| Warm       | 全部候选模型 | 先预测，再观察、更新；计算误差并逐目标优选模型   |
-| Evaluation | 已选定的模型 | 先预测，再观察、更新；评价模型在后续观测上的表现 |
-
-Evaluation 阶段不再改变已选定的模型，但其参数仍随真实观测的到来而更新。Warm 和 Evaluation 复用同一套增量训练机制。这属于
-**序贯评价（Prequential Evaluation）**，而不是冻结模型参数的静态测试集评价。
-
-启用独立评价时，关联序列的筛选（如适用）和归一化参数的估计均以 Warm
-阶段第一条预测的时刻为信息截止点。只有实际观测到的目标值才作为监督标签，输入特征的缺失值填充与标签处理相互独立。独立评价目前要求
-`STEPS = [1]`。
-
-例如，在 40 个完整、有效的时间位置上，使用长度为 5 的历史窗口及跨度为 1 的预测任务，以下参数将产生 21 个 Cold 样本、6 个 Warm
-样本和 8 个 Evaluation 样本：
+Train、Selection 和 Validation 的数量以记录位置计数；分组留出使用组数。例如，下面的配置分别指定 200 个 Train、20 个 Selection 和 40 个 Validation 记录位置：
 
 ```json
 {
-  "__xtrain_samples": 40,
-  "__xtrain_tail": 6,
-  "__xtrain_evaluation": 8,
-  "WINDOWS": [
-    5
-  ],
-  "STEPS": [
-    1
-  ]
+  "__xtrain_split_type": "chronological",
+  "__xtrain_split_train": 200,
+  "__xtrain_split_selection": 20,
+  "__xtrain_split_validation": 40
 }
 ```
 
-可以在已有任务中覆盖这些参数。当 `__xtrain_evaluation` 未定义或为零时，运行不包含独立评价区间的预测流程。最后一个监督训练阶段结束后，执行可选的伪标签训练及最终预测。
+时序学习会在计划标签位置之前保留窗口和预测步长所需的历史记录。缺失标签在所属分区内排除，不进行标签填充或移动划分边界。静态学习的候选模型使用在所选输入特征并集及目标上均完整的共同记录集合。元数据分别记录计划样本数及实际有效样本数。
+
+每次划分独立拟合归一化器：静态学习使用 Train 记录，时序学习使用第一个计划 Selection 预测起点时已经可用的观测。Validation 不参与模型优选及静态 Refit。留出协议中，Validation 数量设为零时关闭独立评价。
+
+## 模型库
+
+模型注册表包含 11 个模型家族、22 个候选配置。PyTorch 模型支持两种学习协议；scikit-learn 模型目前用于静态学习。默认模型集合仍为 `GRU:32:1` 和 `TCN:64-64:2:1-2`，其他模型通过 `MODELS` 显式选择。
+
+| 模型家族 | 已注册配置 |
+|---|---|
+| GRU | `GRU:32:1` |
+| 时序卷积网络 | `TCN:64-64:2:1-2` |
+| 多层感知机 | `MLP:32-16`、`MLP:64-32` |
+| 线性回归 | `Linear` |
+| Ridge（岭回归） | `Ridge:0.1`、`Ridge:1`、`Ridge:10` |
+| Lasso | `Lasso:0.01`、`Lasso:0.1` |
+| 核岭回归 | `KRR:rbf:0.01`、`KRR:rbf:0.1`、`KRR:rbf:1` |
+| 支持向量回归 | `SVR:rbf:1`、`SVR:rbf:10`、`SVR:rbf:100` |
+| 高斯过程回归 | `GPR:RBF`、`GPR:Matern32` |
+| 随机森林 | `RF:200:4`、`RF:200:none` |
+| Extra Trees | `ET:200:4`、`ET:200:none` |
+
+[模型注册表](../spt/__spt__/model/pool.py) 定义实际超参数及兼容的学习协议。各模型的训练目标与共同的 Selection 指标相互独立：例如，PyTorch 模型使用可配置的回归损失函数，而核方法和树集成模型采用各自的原生拟合机制。当前优选规则为针对每个目标选择有限评分中的最小值，评分相同时按照声明顺序选择。默认指标为 `mse`，也支持 `rmse`、`r2_loss` 等指标。评分在归一化后的目标数值空间中计算。
+
+## 任务配置与外部扩展
+
+任务配置按以下顺序继承，后一级配置覆盖前一级的同名键：
+
+```text
+领域 / 字段 / 层级默认配置 → 模式默认配置 → 任务 JSON
+```
+
+列表和字典均按整个键覆盖。领域默认配置存放在 `spt.tasks/__domain__/` 下。任务可以通过绝对路径或相对路径指定现有 JSON 文件；否则，框架在 `spt.tasks/` 下查找对应名称（可以包含或省略 `.json`）。
+
+| 参数 | 含义 |
+|---|---|
+| `:protocol` | `temporal`（默认）或 `static` |
+| `:mode` | `basic` |
+| `:pool`、`:root` | 数据路径及输出根目录 |
+| `_INDEX` | 整数记录键对应的列 |
+| `FEATURES_ALL` | 可用数值列的全集，包括目标 |
+| `FEATURES` | 命名输入特征子集 |
+| `TARGETS` | 数值预测目标；静态输入特征组合不得包含目标列 |
+| `CLUSTERS`、`WINDOWS`、`STEPS` | 关联序列组合、历史窗口长度及预测偏移量 |
+| `MODELS` | 按顺序声明的模型注册名称列表 |
+| `__xtrain_split_train`、`__xtrain_split_selection`、`__xtrain_split_validation` | 留出协议的计划记录数量；K-Fold 中可选地指定与实际折大小匹配的 Train、Validation 记录数 |
+| `__xtrain_split_train_groups`、`__xtrain_split_selection_groups`、`__xtrain_split_validation_groups` | `group` 的组数配额；`group_kfold` 只需要 Selection 组数 |
+| `__xtrain_split_folds` | 外层折数（默认 5） |
+| `__xtrain_split_rounds`、`__xtrain_split_seed` | 划分重复次数及基础划分种子（默认 1 和 24） |
+| `__xtrain_split_advance`、`__xtrain_split_expanding` | 滚动前进记录数及 Train 扩展选项 |
+| `__xtrain_random_round`、`__xtrain_random_seed` | 模型随机试验次数及基础种子（默认种子 24；`null` 表示不固定种子） |
+| `__xtrain_refit` | 可选静态重新拟合（默认 `false`，要求固定模型种子） |
+| `__xtrain_pseudo_label` | 最终时序预测前可选的伪标签训练 |
+| `__xtrain_normalizer` | `standard`（或 `default`）、`minmax`、`log1p`、`disable` |
+| `__xtrain_loss_function` | PyTorch 回归损失函数：`mse` 或 `huber` |
+| `__xfunc_global_measure` | 共同的 Selection 指标，数值越小越优 |
+| `__xtrain_save_candidates` | 保存全部实际执行候选的评分及 Selection 预测（默认 `false`） |
+| `:threads` | 执行并行度，见下文 |
+
+`kfold` 需要指定 Selection 记录数；`group_kfold` 需要指定 Selection 组数。Train 和 Validation 的规模根据外层划分自动确定，也可显式指定与各折实际大小相符的记录数。有序划分只执行一轮。划分种子与模型种子相互独立，实际使用的种子分别为基础种子加上划分轮次或模型 Trial 序号。
+
+领域函数负责数据加载、时序对齐及领域相关的结果处理。xfunc 加载器优先查找当前工作目录中的 `__xfunc__/` 包，再查找内置的 `spt/__xfunc__/`。函数以函数级而非整个模块级进行覆盖，科研项目可以只实现需要扩展的函数，其余函数继续使用内置实现。全局评价函数从包根目录导出，领域函数从 `__xfunc__/regression/<domain>/` 导出，支持包内相对导入。所选领域仍需具有对应的领域默认配置。`:pool` 和 `:root` 的相对路径以 sptBench 仓库为基准，外部项目可以使用绝对路径。
 
 ## 安装与运行
 
-在仓库根目录执行以下命令。参考运行环境为 Linux x86-64 和 CPython 3.13.18，依赖版本见 `requirements.txt`。
+在仓库根目录创建 Python 环境，并安装 [requirements.txt](../requirements.txt) 中指定的依赖。参考环境为 Linux x86-64 和 CPython 3.13。
 
 ```bash
 python3.13 -m venv ../sptbench-venv
@@ -126,28 +155,59 @@ python3.13 -m venv ../sptbench-venv
 python -m pip install -r requirements.txt
 ```
 
-框架默认要求支持 CUDA 的 GPU。使用 GPU 运行时，请安装兼容的 NVIDIA 驱动，并确保 PyTorch 能够访问 CUDA。
-
-统一的命令行接口为：
-
-```text
-python spt-train.py TASK INDEX SYMBOL
+```bash
+python spt-train.py TASK INDEX SYMBOL  # 时序任务，或指定截止键的静态任务
+python spt-train.py TASK SYMBOL        # 静态任务，全部可用记录
 ```
 
-`TASK` 为 `spt.tasks/` 下不含扩展名的 JSON 任务名称，`INDEX` 为实验的数据截止索引，`SYMBOL` 为时间序列或数据对象的标识符。
+`SYMBOL` 表示序列或数据对象标识，`INDEX` 表示截止键。静态 CSV 任务指定截止键时，保留记录键小于等于该值的记录。纯 scikit-learn 任务直接使用 CPU，无需 CUDA。包含 PyTorch 模型的任务默认要求支持 CUDA 的 GPU；如需仅使用 CPU，可在命令前添加 `CUDA_VISIBLE_DEVICES="" SPT_GPU=false`。
 
-如需在 CPU 上运行，在命令前加上 `CUDA_VISIBLE_DEVICES="" SPT_GPU=false`。前者隐藏 GPU，后者关闭程序启动时的 CUDA 检查。
+### 候选并行执行
+
+对于包含 scikit-learn 候选模型的静态任务，将 `:threads` 显式设置为大于 1 的值，即可按特征组合、模型配置和 Trial 进行多进程并行。传统模型在 CPU Worker 内拟合，各 Worker 的原生计算线程数限制为 1。混合任务为执行 PyTorch 的主进程保留一个候选执行位置。进程池跨 Fold 复用，待消费结果数量有界，模型优选仍然按照声明顺序执行。时序任务和纯 PyTorch 任务保持原有执行机制。`:threads = 1` 使用串行执行方式。固定种子下，候选顺序和随机试验的种子分配保持一致；比较数值结果时，还应保持原生计算线程设置、软件及硬件环境一致。
 
 ## 应用示例
 
+### 静态表格回归
+
+将数值 CSV 文件 `sample.csv` 放在 `work/data/static/pool/` 下，包含唯一的整数键 `Key`、数值列 `x1`、`x2`、`y`，以及可选的 `Group` 列。在当前工作目录下将以下配置保存为 `static-example.json`。若有 100 条完整记录，则每个外层折包含 60 条 Train、20 条 Selection 和 20 条 Validation 记录。
+
+```json
+{
+  ":domain": "static",
+  ":field": "csv",
+  ":level": "sample",
+  ":mode": "basic",
+  ":protocol": "static",
+  ":pool": "work/data/static/pool",
+  ":root": "work/targets/static-example",
+  ":threads": 8,
+  "_INDEX": "Key",
+  "FEATURES_ALL": ["x1", "x2", "y"],
+  "FEATURES": {"X1": ["x1"], "X12": ["x1", "x2"]},
+  "TARGETS": ["y"],
+  "MODELS": ["Linear", "Ridge:1", "KRR:rbf:0.1", "RF:200:4"],
+  "__xtrain_normalizer": "standard",
+  "__xfunc_global_measure": "mse",
+  "__xtrain_split_type": "kfold",
+  "__xtrain_split_folds": 5,
+  "__xtrain_split_selection": 20,
+  "__xtrain_random_seed": 24,
+  "__xtrain_random_round": 3,
+  "__xtrain_refit": true,
+  "__xtrain_save_candidates": true
+}
+```
+
+```bash
+python spt-train.py static-example.json sample
+```
+
+静态领域默认配置提供 `WINDOWS = [1]`、`STEPS = [0]` 和 `CLUSTERS = [0]`。该任务在五个外层留出折上比较两种输入表示和四种模型配置。如果需要研究对新对象组的泛化能力，可使用 `group_kfold` 及 CSV 中的 `Group` 列，并将 `__xtrain_split_selection` 替换为适当的 `__xtrain_split_selection_groups` 组数配额。各折、各目标的获胜模型及归一化参数分别保存。
+
 ### 电池电压预测（UofM）
 
-本例使用 Mohtat、Siegel、Stefanopoulou 和 Lee 于 2021 年发布的 *UofM Pouch Cell Voltage and Expansion Cyclic Aging
-Dataset*（CC BY
-4.0）。从[密歇根大学 Deep Blue Data 数据仓库](https://deepblue.lib.umich.edu/data/concern/data_sets/5d86p0488)下载
-`data.zip`（[数据集 DOI](https://doi.org/10.7302/7tw1-kc35)）。如下载的是完整压缩包 `5d86p0488.zip`，先从中提取 `data.zip`。
-
-在仓库根目录解压电芯 `01` 对应的原始 CSV，将以下命令中的压缩包路径替换为本机路径：
+[UofM Pouch Cell Voltage and Expansion Cyclic Aging Dataset](https://deepblue.lib.umich.edu/data/concern/data_sets/5d86p0488)（Mohtat、Siegel、Stefanopoulou 和 Lee，2021；CC BY 4.0；[DOI](https://doi.org/10.7302/7tw1-kc35)）用于展示物理测量数据的时序学习。下载 `data.zip`；若下载完整的 `5d86p0488.zip`，应先提取内部的 `data.zip`。在仓库根目录执行：
 
 ```bash
 mkdir -p work/data/battery/UofM
@@ -155,15 +215,11 @@ unzip /path/to/data.zip data/01/cycling_wExpansion.csv -d work/data/battery/UofM
 python spt-train.py uofm-voltage 1000 01
 ```
 
-任务 `spt.tasks/uofm-voltage.json` 根据历史电流 `Current [mA]` 和电压 `Voltage [V]` 预测下一条记录的电压。记录按原始行顺序从
-0 开始编号。截止索引为 1000 时，输入窗口包含编号 991–1000 的十条记录，预测编号 1001 的记录。源数据中的 `Time [s]`
-表示经过的物理时间（秒），相邻记录之间的时间间隔可以不同。
+[任务配置](../spt.tasks/uofm-voltage.json) 根据历史电流和电压预测下一条电压记录，使用 350 个 Train、100 个 Selection 和 40 个 Validation 记录位置，窗口长度为 10。记录按照原始顺序从零开始索引。在所需观测均可用的情况下，截止键为 1000 时，最终预测对应记录 1001。结果存放在 `work/targets/uofm-voltage/01/1000/` 下。
 
-该示例使用 40 个有标签样本进行独立评价，实验结果位于 `work/targets/uofm-voltage/01/1000/`。
+### 金融 OHLC 预测
 
-### 金融时间序列 OHLC 预测
-
-任务 `spt.tasks/ohlc.json` 使用本地 CSV 格式的金融数据。示例数据目录结构如下：
+[OHLC 任务](../spt.tasks/ohlc.json) 基于本地 CSV 数据与交易日历比较历史价格和成交量的不同表示方式：
 
 ```text
 work/data/stock/ohlc/pool/
@@ -172,49 +228,38 @@ work/data/stock/ohlc/pool/
     └── sample.csv
 ```
 
-交易日历每行记录一个 `YYYYMMDD` 格式的日期，CSV 文件包含 `Date,Open,Close,High,Low,Volume`
-字段，日期采用相同的整数格式。将对应示例数据放置在上述路径后执行：
+日历文件每行包含一个 `YYYYMMDD` 整数键，CSV 包含 `Date,Open,Close,High,Low,Volume` 列。准备对应的观测数据后执行：
 
 ```bash
 python spt-train.py ohlc 20250530 sample
 ```
 
-如需独立评价，将 `spt.tasks/ohlc.json` 复制为 `spt.tasks/ohlc-eval.json`，在副本中覆盖前面给出的三段式评价参数，并设置
-`":root": "work/targets/ohlc-eval"`，然后执行：
-
-```bash
-python spt-train.py ohlc-eval 20250530 sample
-```
-
-对于 OHLC 输出，可以通过领域特定的后处理使预测结果满足价格之间的大小关系约束。启用独立评价时，使用 Warm
-优选阶段得到的评分进行该调整，而不使用独立评价区间上的误差。
+如需启用独立评价，可将任务复制为 `ohlc-eval.json`，覆盖三个数据划分数量及输出根目录，再执行 `python spt-train.py ohlc-eval.json 20250530 sample`。OHLC 领域的价格顺序约束调整使用 Selection 评分，而非 Validation 误差。
 
 ## 实验结果与可复现性
 
-| 实验输出目录中的路径                         | 内容                                                                         |
-|----------------------------------------------|------------------------------------------------------------------------------|
-| `datasets/`                                  | 输入及目标张量、元数据，包括特征顺序、时间键、预测时刻、归一化参数拟合截止点 |
-| `models*/*_m_*.csv`、`models*/*_error_*.csv` | Warm 优选期的预测与逐目标误差汇总                                            |
-| `models*/*_eval_*.csv`                       | 独立评价期的预测、真实观测与逐目标误差汇总                                   |
-| `models*/*.pt`、`models*/*.json`             | 选定模型的最终权重及元数据，包括随机初始化轮次和种子                         |
-| `results*/*_p_*.csv`                         | 最终预测及其预测时刻；重复运行可能追加记录                                   |
+默认情况下，实验输出在配置的根目录下按照数据对象和截止键组织（不限制截止键的静态任务使用 `all`）。重复执行使用独立的 `run-*` 目录，`current-run.txt` 指向最近一次成功完成的实验。多次划分分别存放于 `round-XXXX/fold-XXXX` 目录，实验目录下生成 `summary.csv`。
 
-OHLC 示例使用截尾平均绝对误差（Trimmed Mean Absolute
-Error，TMAE）汇总结果。结果报告中的评价指标与模型优选时使用的可配置评分指标是两个不同的概念。独立评价结果来自各次模型更新之前的逐步预测，而最终保存的模型权重对应全部适用训练阶段结束后的模型状态。
+| 输出 | 内容 |
+|---|---|
+| `datasets*/` | 输入及目标张量、划分归属、实际样本键、特征顺序、归一化状态及时间预测起点 |
+| `models*/selection*.csv`、`models*/validation*.csv` | 静态预测结果及逐目标误差汇总 |
+| `models*/*_m_*.csv`、`models*/*_eval_*.csv` | 时序 Selection 预测、独立评价预测及相应领域误差汇总 |
+| `models*/*.pt`、`models*/*.joblib`、`models*/*.json` | 获胜 PyTorch 权重或已拟合的 scikit-learn 估计器，以及对应元数据 |
+| `results*/*_p_*.csv` | 最终时序预测及其预测起点 |
+| `models*/candidate_scores.csv` | 可选记录，每个实际执行的候选及目标的评分、模型身份、Trial、Seed 和拟合耗时 |
+| `models*/candidate_predictions.csv` | 可选记录，Selection 逐样本真实值及预测值、记录键和适用的时序预测起点 |
 
-为便于实验复现，应保留实际生效的任务配置、输入数据、相关日历、软件版本、硬件信息和随机种子。固定种子的实验在相同软硬件环境下进行比较。不同实验使用独立的输出根目录，以便区分结果。
+完整候选记录保存 Selection 实际使用的归一化数值及评分，不经过领域后处理。两个候选表通过 `candidate_id` 和 `target` 关联，Group 归属可从划分元数据获得。仅记录实际执行的 Trial，且只保存获胜模型。由于逐样本预测表的大小随候选空间和 Selection 样本数量增长，候选记录采用可选开关。
 
-## 科研方向
+最终预测结果表使用目标变量的原始数值单位。静态输出汇总采用截尾平均绝对误差（TMAE），与可配置的 Selection 指标相互独立。时序模型的最终 Checkpoint 对应执行适用的增量学习及可选伪标签训练之后的模型状态。公共函数 `load_model_checkpoint(path_prefix)` 恢复模型和元数据，后端预测接口接收归一化后的输入张量。已拟合模型应来自可信来源，并在兼容的软件环境中加载。
 
-当前公开版本以数值预测与比较实验为基础。后续主要研究三个相互关联的方向：
+为复现实验，应保留任务及继承配置、输入数据、领域函数、划分和模型种子、软件版本、硬件及执行参数。完整候选记录还使研究者能够在不重复初始模型拟合的情况下分析模型优选过程。
 
-- **Adaptive Temporal Representations — 自适应时间表示：** 研究不同时间组织方式所保留的信息及其对学习效果的影响。
-- **Multi-View Collaborative Learning — 多视角协同学习：** 研究使用不同表示的模型之间如何传递和利用互补知识。
-- **Cross-Target Collaboration — 跨目标协同学习：** 研究数值回归、变化方向分类和事件预测等学习目标之间的相互增强机制。
+## 研究方向
 
-上述内容属于后续科研方向，与当前已经实现的回归预测和逐目标模型优选相区分。sptBench
-的目标是通过可控的对比实验研究时间序列学习机制，将金融、电池以及其他时间序列作为不同的实验数据领域，而不是针对每一种应用分别开发一套学习系统。
+sptBench 为跨领域研究数据表示、模型优选及监督学习机制提供实验基础。自适应时间表示、模型优选稳定性、多视图学习及学习目标之间的协作是相关研究方向；当前公开版本提供的是本文所述数值回归及比较学习实验基础设施。
 
-## 科研引用
+## 引用与许可证
 
-在科研成果中引用 sptBench 时，请注明代码仓库及实验所使用的版本或 commit。原始数据集应分别引用其来源。
+在科研工作中使用 sptBench 时，请引用 [项目仓库](https://github.com/dominiquehli/sptBench)，并注明实验所使用的版本或 Commit。原始数据集应单独引用。项目源码采用 [BSD 2-Clause License](../LICENSE)。

@@ -17,13 +17,20 @@ from spt.task.regression import (
 )
 
 
+def candidate_trials(name):
+    rounds = __xtrain_random_round if MODEL_POOL[name].stochastic else 1
+    for trial in range(rounds):
+        yield trial, None if __xtrain_random_seed is None else __xtrain_random_seed + trial
+
+
 def train_target(
         train_X: torch.Tensor,
         train_y: torch.Tensor,
         selection_X: torch.Tensor,
         selection_y: torch.Tensor,
         device: torch.device,
-        record_candidate=None
+        record_candidate=None,
+        consume_cpu=None
 ) -> Tuple[
     Dict[str, object],
     Dict[str, str],
@@ -59,18 +66,20 @@ def train_target(
         best_current_preds: Dict[str, list] = {}
         best_current_trials: Dict[str, int] = {}
 
-        rounds = __xtrain_random_round if MODEL_POOL[name].stochastic else 1
-        for trial in range(rounds):
-            seed = None if __xtrain_random_seed is None else __xtrain_random_seed + trial
-            if record_candidate is not None:
-                start = perf_counter()
-            model = fit_model(name, train_X, train_y, seed, device)
-            if record_candidate is not None:
-                fit_seconds = perf_counter() - start
-            if __protocol == 'static':
-                current_preds = predict_model(name, model, selection_X, device, __xtrain_batch).tolist()
+        for trial, seed in candidate_trials(name):
+            if consume_cpu is not None and MODEL_POOL[name].backend == 'sklearn':
+                model, predictions, fit_seconds = consume_cpu()
+                current_preds = predictions.tolist()
             else:
-                current_preds, _ = __train_incremental(model, train_X, train_y, selection_X, selection_y, device)
+                if record_candidate is not None:
+                    start = perf_counter()
+                model = fit_model(name, train_X, train_y, seed, device)
+                if record_candidate is not None:
+                    fit_seconds = perf_counter() - start
+                if __protocol == 'static':
+                    current_preds = predict_model(name, model, selection_X, device, __xtrain_batch).tolist()
+                else:
+                    current_preds, _ = __train_incremental(model, train_X, train_y, selection_X, selection_y, device)
 
             if record_candidate is not None:
                 record_target = record_candidate(name, trial, seed, measure, fit_seconds, actuals, current_preds)
@@ -85,6 +94,7 @@ def train_target(
                     best_current_model[target] = copy_model(name, model)
                     best_current_preds[target] = y_pred
                     best_current_trials[target] = trial
+            del model, current_preds
 
         for target in TARGETS:
             mse = best_current_mse[target]

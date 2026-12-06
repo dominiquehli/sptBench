@@ -2,148 +2,152 @@
 
 English · [Français](README.fr.md) · [中文](README.zh-CN.md)
 
-**A declarative, modular research framework for time series forecasting and comparative learning experiments.**
+**A declarative, modular research framework for temporal forecasting and comparative supervised learning.**
 
-sptBench was developed to facilitate systematic experiments with time series learning methods without repeatedly
-rewriting the data preparation, training and evaluation pipeline. Experiments are specified through JSON task
-configurations, allowing different input features, historical windows, groups of related time series, model
-architectures and random initializations to be investigated within a common framework.
+sptBench is designed to separate the definition of a learning experiment from its implementation. Researchers specify the data representation, candidate models and evaluation protocol through JSON task configurations, while the framework provides a common pipeline for dataset construction, training, model selection and evaluation. Different learning methods and representations can thus be investigated without rewriting the experimental infrastructure for each application.
 
-The current implementation focuses on numerical regression, incremental learning and target-wise model selection.
-Financial and battery time series illustrate how the same learning infrastructure can be applied to different domains.
-sptBench also provides a foundation for research on temporal representations and collaborative learning.
+The current implementation supports numerical regression on time series and static tabular data. It combines PyTorch neural networks and scikit-learn estimators within a common, target-wise model selection process. The framework is intended for research in which the choice of representation, learning method and evaluation protocol is itself part of the scientific question.
 
 ## Main features
 
-- **Declarative experiments:** domain defaults, named feature subsets and task-specific parameters define the
-  experimental space.
-- **Modular architecture:** domain-specific data preparation and output processing are separated from reusable model
-  implementations and training routines.
-- **Flexible inputs and outputs:** multivariate inputs, single- or multi-output regression, multiple historical window
-  lengths and candidate groups of related series.
-- **Systematic model comparison:** GRU and TCN candidates, configurable random trials and selection of the
-  best-performing candidate for each target.
-- **Incremental learning:** initial training followed by chronological prediction, observation and model updates.
-- **Independent prequential evaluation:** a separate evaluation interval after model selection, with continued
-  incremental learning.
-- **Reproducible experiments:** configurable random seeds, integer time indices, sample metadata, model checkpoints and
-  numerical results saved without display rounding.
+- **Declarative experiments:** named feature schemas, historical windows, groups of related series, registered model configurations and random trials define the candidate space.
+- **Modular architecture:** domain-specific functions (xfunc) are separated from the dataset, learning and evaluation infrastructure. Independent research projects can supply their own functions and task files.
+- **Two learning protocols:** incremental temporal forecasting and supervised learning with frozen predictions on static data, including optional refitting.
+- **Flexible evaluation:** chronological, rolling, random, group, K-fold and group K-fold data splitting, with a separate selection phase and independent evaluation phase.
+- **Heterogeneous model selection:** neural networks, linear models, kernel methods, Gaussian processes and tree ensembles compete using a common selection criterion.
+- **Efficient execution:** deterministic candidates are fitted once per configuration and split; static CPU candidates can be evaluated in parallel with ordered model selection.
+- **Reproducible experiments:** configurable seeds, integer record keys, split and normalization metadata, model checkpoints and optional complete candidate scores and predictions.
 
-## Architecture and learning workflow
+## Architecture and candidate space
 
 ```mermaid
 flowchart TD
-    A[Domain data] --> C[Dataset construction]
+    A[Data and domain functions] --> C[Dataset construction and splitting]
     B[JSON task configuration] --> C
-    C --> D[Candidate model space]
-    D --> E[Cold training]
-    E --> F[Warm training for all candidates]
-    F --> G[Target-wise model selection]
-    G --> H{Independent evaluation enabled?}
-    H -- Yes --> I[Incremental evaluation of selected models]
-    H -- No --> J[Optional pseudo-label training]
-    I --> J
-    J --> K[Final prediction]
-    G --> L[Selection results]
-    I --> M[Evaluation results]
-    K --> N[Predictions and checkpoints]
+    C --> D[Candidate space]
+    D --> E[Temporal protocol]
+    D --> F[Static protocol]
+    E --> G[PyTorch]
+    F --> H[PyTorch and scikit-learn]
+    G --> I[Selection by target]
+    H --> I
+    I --> J[Independent evaluation]
+    I --> K[Optional candidate records]
+    J --> L[Predictions and model checkpoints]
 ```
 
-For each forecast horizon, the candidate space combines groups of related series, window lengths, feature schemas,
-registered model configurations and random trials. Each candidate is trained independently, possibly with several
-regression outputs. Selection is then performed separately for each prediction target using its configured error
-measure. Consequently, different targets can use different selected models.
+For each forecast offset and data split, the experimental space is defined by the combination of related-series groups, window lengths, feature schemas, model configurations and random trials. The framework trains the candidates and selects a model separately for each numerical target, using the configured Selection score. Different targets may therefore use different representations, model families and random initializations.
 
-The common pipeline uses fixed-length input tensors of shape `(batch, window, features)` and produces regression outputs
-of shape `(batch, targets)`. The model registry currently includes GRU and TCN; additional architectures can be
-integrated through the model factory.
+The common dataset interface uses input tensors of shape `(N, W, F)` and target tensors of shape `(N, D)`, where `N` is the number of samples, `W` the window length, `F` the number of input features and `D` the number of targets. The scikit-learn backend flattens each input window and fits an independent estimator for each target; neural networks retain their native multi-output structure.
 
-### Time indices
+For static learning, `WINDOWS = [1]`, `STEPS = [0]` and `CLUSTERS = [0]`, reducing the candidate space to feature schemas, models and random trials. Deterministic models need only one trial.
 
-The common pipeline uses ordered integer time indices. Their meaning is defined by the data domain: `YYYYMMDD` for daily
-financial observations, or a record index for the battery example. This separates sample alignment and ordering from
-calendar or physical-time interpretation.
+## Learning protocols
 
-`WINDOWS` describes the historical input length and `STEPS` the forecast offset on the corresponding time axis. A
-one-record-ahead forecast is not necessarily a forecast at a fixed physical-time interval.
+The three data partitions are named **Train**, **Selection** and **Validation**. Validation is the independent evaluation partition; model selection uses only Selection scores. The learning protocol determines how the models use each partition.
 
-## Task configuration
+| Phase | Temporal (`temporal`) | Static (`static`) |
+|---|---|---|
+| Train | Initial supervised training of each candidate | Fit each candidate |
+| Selection | Predict, observe and update each candidate; select by target | Predict with frozen parameters; select by target |
+| Optional refit | — | Refit selected configurations and normalization on Train + Selection |
+| Validation | Predict, observe and update selected models only | Evaluate selected models with frozen parameters |
+| Final stage | Optional pseudo-label training, then final forecast | Save selected or refitted models |
 
-Task files are located in `spt.tasks/`. Configuration is inherited in the following order, with later levels overriding
-earlier ones:
+Temporal evaluation is prequential: each prediction precedes the corresponding observation and update. The selected model identity is fixed, while its parameters may evolve. The static protocol instead evaluates fixed fitted models. When static refitting is enabled, the winning configurations are fitted again from initialization, with the selected seeds and a normalizer fitted on Train + Selection.
+
+Temporal learning uses ordered integer time keys, such as `YYYYMMDD` for daily financial observations or a record index for battery measurements. `WINDOWS` specifies the historical input length and `STEPS` the forecast offset in record positions. A one-record-ahead forecast does not necessarily correspond to a fixed physical-time interval. Prediction origins are checked against the availability of observed labels and normalization information. Rolling temporal experiments use `STEPS = [1]`.
+
+## Data splitting and independent evaluation
+
+| `__xtrain_split_type` | Temporal | Static | Definition |
+|---|:---:|:---:|---|
+| `chronological` | ✓ | ✓ | Three consecutive partitions at the end of the eligible record axis |
+| `rolling` | ✓ | ✓ | Successive chronological partitions, with fixed or expanding Train intervals |
+| `random` | — | ✓ | Random record-level holdout, optionally repeated |
+| `group` | — | ✓ | Holdout by complete groups of records, optionally repeated |
+| `kfold` | — | ✓ | Outer Validation folds; Train and Selection are drawn from the remaining records |
+| `group_kfold` | — | ✓ | Outer Validation folds and inner Selection defined by complete groups |
+
+For group-based splitting, all records belonging to a group stay in the same partition within a fold. The group identifier can represent an experimental object, subject or other unit of dependence. K-fold protocols assign each record or group to the outer Validation partition once per split round, before filtering missing data.
+
+Train, Selection and Validation counts refer to record positions, or to group counts for grouped holdout. For example, 200 Train positions, 20 Selection positions and 40 Validation positions are specified as follows:
+
+```json
+{
+  "__xtrain_split_type": "chronological",
+  "__xtrain_split_train": 200,
+  "__xtrain_split_selection": 20,
+  "__xtrain_split_validation": 40
+}
+```
+
+In temporal learning, the history required by the windows and forecast offsets precedes the planned label positions. Missing labels are excluded within their assigned partitions rather than filled or moved to other partitions. For static data, candidates use a common set of complete records over the selected feature universe and targets. Planned and actual sample counts are recorded separately.
+
+Normalization parameters are fitted independently for each split using Train records in static learning and observations available at the first planned Selection prediction origin in temporal learning. Validation data are excluded from model selection and static refitting. A Validation count of zero disables independent evaluation in holdout protocols.
+
+## Model library
+
+The registry contains 22 configurations across 11 model families. PyTorch models support both learning protocols; scikit-learn models currently support Static. The default candidate list remains `GRU:32:1` and `TCN:64-64:2:1-2`. Other candidates are selected explicitly in `MODELS`.
+
+| Family | Registered configurations |
+|---|---|
+| GRU | `GRU:32:1` |
+| Temporal convolutional network | `TCN:64-64:2:1-2` |
+| Multilayer perceptron | `MLP:32-16`, `MLP:64-32` |
+| Linear regression | `Linear` |
+| Ridge | `Ridge:0.1`, `Ridge:1`, `Ridge:10` |
+| Lasso | `Lasso:0.01`, `Lasso:0.1` |
+| Kernel ridge regression | `KRR:rbf:0.01`, `KRR:rbf:0.1`, `KRR:rbf:1` |
+| Support vector regression | `SVR:rbf:1`, `SVR:rbf:10`, `SVR:rbf:100` |
+| Gaussian process regression | `GPR:RBF`, `GPR:Matern32` |
+| Random forest | `RF:200:4`, `RF:200:none` |
+| Extra Trees | `ET:200:4`, `ET:200:none` |
+
+The [model registry](../spt/__spt__/model/pool.py) defines the actual hyperparameters and supported protocols. Model-specific training objectives are distinct from the shared Selection metric: for example, PyTorch models use a configured regression loss, while kernel and tree methods use their native fitting procedures. The current selection rule minimizes the finite candidate score for each target, with ties resolved in declaration order. The default measure is `mse`; `rmse` and `r2_loss` are also available. Scores are computed on the normalized target values.
+
+## Task configuration and external extensions
+
+Configuration is inherited in the following order, with later levels replacing earlier values for each key:
 
 ```text
 Domain / field / level defaults → Mode defaults → Task JSON
 ```
 
-Each key is overridden as a whole; lists and dictionaries are not recursively merged. `FEATURES_ALL` explicitly defines
-the available feature space, whereas `FEATURES` defines the experimental input subsets. Prediction targets are
-independent of the selected input subset; in the current regression pipeline, the target variables must be defined in
-`FEATURES_ALL`.
+Lists and dictionaries are replaced as a whole. Domain defaults are stored under `spt.tasks/__domain__/`. The task may be an existing JSON file specified by absolute or relative path; otherwise sptBench looks for its name (with or without `.json`) under `spt.tasks/`.
 
-| Setting                 | Meaning                                                                                  |
-|-------------------------|------------------------------------------------------------------------------------------|
-| `FEATURES_ALL`          | Complete feature space of the effective task                                             |
-| `FEATURES`              | Named input feature subsets (schemas)                                                    |
-| `TARGETS`               | Numerical variables to predict                                                           |
-| `CLUSTERS`              | Candidate groups of related time series; `0` uses the target series alone                |
-| `WINDOWS`               | Candidate historical window lengths                                                      |
-| `STEPS`                 | Forecast offsets                                                                         |
-| `__xtrain_random_round` | Number of random initialization trials per candidate configuration                       |
-| `__xtrain_random_seed`  | Base random seed (`24` by default for stock tasks); trial seed = base seed + trial index |
-| `__xtrain_samples`      | Maximum number of historical time positions used for dataset construction                |
-| `__xtrain_tail`         | Number of labeled samples reserved for Warm training and selection                       |
-| `__xtrain_evaluation`   | Number of labeled samples reserved for independent evaluation (`0` disables it)          |
-| `__xtrain_pseudo_label` | Enables or disables the optional final pseudo-label training stage                       |
+| Setting | Meaning |
+|---|---|
+| `:protocol` | `temporal` (default) or `static` |
+| `:mode` | `basic` |
+| `:pool`, `:root` | Input data and output root paths |
+| `_INDEX` | Integer record-key column |
+| `FEATURES_ALL` | Available numerical columns, including targets |
+| `FEATURES` | Named input feature subsets |
+| `TARGETS` | Numerical prediction targets; excluded from static input schemas |
+| `CLUSTERS`, `WINDOWS`, `STEPS` | Related-series groups, history lengths and forecast offsets |
+| `MODELS` | Ordered list of registered model configurations |
+| `__xtrain_split_train`, `__xtrain_split_selection`, `__xtrain_split_validation` | Planned record counts for holdout splits; optional matching record counts for Train and Validation in K-fold splits |
+| `__xtrain_split_train_groups`, `__xtrain_split_selection_groups`, `__xtrain_split_validation_groups` | Group counts for `group`; only Selection group count for `group_kfold` |
+| `__xtrain_split_folds` | Number of outer folds (default 5) |
+| `__xtrain_split_rounds`, `__xtrain_split_seed` | Split repetitions and base split seed (defaults 1 and 24) |
+| `__xtrain_split_advance`, `__xtrain_split_expanding` | Rolling advance in records and expanding Train option |
+| `__xtrain_random_round`, `__xtrain_random_seed` | Model trials and base model seed (default seed 24; `null` allows unseeded trials) |
+| `__xtrain_refit` | Optional static refit (default `false`, requires a fixed model seed) |
+| `__xtrain_pseudo_label` | Optional temporal pseudo-label training before the final forecast |
+| `__xtrain_normalizer` | `standard` (or `default`), `minmax`, `log1p`, `disable` |
+| `__xtrain_loss_function` | PyTorch regression loss: `mse` or `huber` |
+| `__xfunc_global_measure` | Shared Selection criterion, with smaller scores preferred |
+| `__xtrain_save_candidates` | Save all executed candidate scores and Selection predictions (default `false`) |
+| `:threads` | Execution parallelism; see below |
 
-Normalization (`__xtrain_normalizer`) and training loss (`__xtrain_loss_function`) are also configurable. The
-normalization choices are standardization (`standard` or `default`), `minmax`, `log1p` and `disable`; the regression
-loss choices are `mse` and `huber`.
+For `kfold`, specify the Selection record count; for `group_kfold`, specify the Selection group count. Train and Validation sizes are inferred from the outer fold unless matching record counts are explicitly supplied. Ordered splits use one split round. The split seed and model seed are independent; their respective round or trial indices are added to the base seed.
 
-## Experimental evaluation
+Domain functions handle loading, temporal alignment and domain-specific processing. The xfunc loader first looks in the current working directory's `__xfunc__/` package, then in `spt/__xfunc__/`. The lookup is function-level: a project may override one function and continue to use other built-in functions. Global measures are exposed at the package root; domain functions are exposed under `__xfunc__/regression/<domain>/`. Local functions can use package-relative imports. The selected domain still requires an existing domain default configuration. Relative `:pool` and `:root` paths are resolved from the sptBench repository, so absolute paths are convenient for external projects.
 
-sptBench distinguishes model selection from the evaluation of selected models. An experiment with independent evaluation
-enabled has three consecutive labeled intervals:
+## Installation and execution
 
-| Stage      | Models involved      | Purpose                                                                    |
-|------------|----------------------|----------------------------------------------------------------------------|
-| Cold       | All candidates       | Initial supervised training                                                |
-| Warm       | All candidates       | Predict, observe and update; estimate errors for target-wise selection     |
-| Evaluation | Selected models only | Predict, observe and update; assess performance on subsequent observations |
-
-The selected model identity remains fixed during Evaluation, but its parameters continue to evolve. The same incremental
-training mechanism is used in Warm and Evaluation. This is **prequential evaluation**, not evaluation with frozen
-parameters.
-
-For independent evaluation, selection of related series (where applicable) and normalization fitting use information
-available at the first Warm prediction origin. Only observed target values serve as supervised labels; input filling is
-separate from target availability. Independent evaluation currently requires `STEPS = [1]`.
-
-For example, with 40 complete usable time positions, a window of five observations and a forecast offset of one, the
-following settings produce 21 Cold, 6 Warm and 8 Evaluation samples:
-
-```json
-{
-  "__xtrain_samples": 40,
-  "__xtrain_tail": 6,
-  "__xtrain_evaluation": 8,
-  "WINDOWS": [
-    5
-  ],
-  "STEPS": [
-    1
-  ]
-}
-```
-
-These fields can override the corresponding settings in an existing task. When `__xtrain_evaluation` is zero or absent,
-the prediction workflow runs without the independent evaluation interval. Optional pseudo-label training and final
-prediction follow the last supervised stage.
-
-## Installation and usage
-
-Run the following commands from the repository root. The reference environment is Linux x86-64 with CPython 3.13.18.
-Dependency versions are specified in `requirements.txt`.
+From the repository root, create a Python environment and install the dependencies listed in [requirements.txt](../requirements.txt). The reference environment is Linux x86-64 with CPython 3.13.
 
 ```bash
 python3.13 -m venv ../sptbench-venv
@@ -151,32 +155,59 @@ python3.13 -m venv ../sptbench-venv
 python -m pip install -r requirements.txt
 ```
 
-A CUDA-capable GPU is expected by default. For GPU execution, install a compatible NVIDIA driver and ensure that PyTorch
-can access CUDA.
-
-The common command-line interface is:
-
-```text
-python spt-train.py TASK INDEX SYMBOL
+```bash
+python spt-train.py TASK INDEX SYMBOL  # temporal, or static with a cutoff
+python spt-train.py TASK SYMBOL        # static, all eligible records
 ```
 
-`TASK` identifies a JSON file in `spt.tasks/` without its extension; `INDEX` specifies the temporal cutoff; `SYMBOL`
-identifies the series or data object.
+`SYMBOL` identifies the series or data object. `INDEX` is the cutoff key. For static CSV data, a supplied cutoff retains records with keys up to that value. A pure scikit-learn task runs on CPU without CUDA. For CPU-only execution of tasks containing PyTorch models, use `CUDA_VISIBLE_DEVICES="" SPT_GPU=false` before the command. PyTorch otherwise expects a CUDA-capable GPU by default.
 
-To run on CPU, prefix the command with `CUDA_VISIBLE_DEVICES="" SPT_GPU=false`. The first setting hides GPUs and the
-second disables the startup CUDA requirement.
+### Parallel candidate execution
+
+In Static tasks containing scikit-learn candidates, explicitly setting `:threads` above 1 enables process-based parallelism across feature schemas, model configurations and trials. Traditional models are fitted in CPU workers with one native computational thread per worker. In mixed tasks, one execution slot is reserved for the main process running PyTorch models. The process pool is reused across folds; pending results are bounded and consumed in declaration order. Temporal and PyTorch-only tasks retain their existing execution mechanism. `:threads = 1` is the serial option. Fixed seeds preserve the candidate ordering and random-trial assignment; for numerical comparisons, also keep the native computational thread settings, software and hardware consistent.
 
 ## Application examples
 
+### Static tabular regression
+
+Place a numeric CSV file `sample.csv` under `work/data/static/pool/`, containing a unique integer `Key`, numeric columns `x1`, `x2`, `y`, and optionally a `Group` identifier. Store the following task as `static-example.json` in the current working directory. With 100 complete records, each outer fold uses 60 Train, 20 Selection and 20 Validation records.
+
+```json
+{
+  ":domain": "static",
+  ":field": "csv",
+  ":level": "sample",
+  ":mode": "basic",
+  ":protocol": "static",
+  ":pool": "work/data/static/pool",
+  ":root": "work/targets/static-example",
+  ":threads": 8,
+  "_INDEX": "Key",
+  "FEATURES_ALL": ["x1", "x2", "y"],
+  "FEATURES": {"X1": ["x1"], "X12": ["x1", "x2"]},
+  "TARGETS": ["y"],
+  "MODELS": ["Linear", "Ridge:1", "KRR:rbf:0.1", "RF:200:4"],
+  "__xtrain_normalizer": "standard",
+  "__xfunc_global_measure": "mse",
+  "__xtrain_split_type": "kfold",
+  "__xtrain_split_folds": 5,
+  "__xtrain_split_selection": 20,
+  "__xtrain_random_seed": 24,
+  "__xtrain_random_round": 3,
+  "__xtrain_refit": true,
+  "__xtrain_save_candidates": true
+}
+```
+
+```bash
+python spt-train.py static-example.json sample
+```
+
+The static domain defaults supply `WINDOWS = [1]`, `STEPS = [0]` and `CLUSTERS = [0]`. This task compares two input representations and four model configurations using five outer folds. To evaluate transfer to new groups, use `group_kfold` with a `Group` column, replacing `__xtrain_split_selection` with a suitable `__xtrain_split_selection_groups` count. The selected model and normalizer are saved for each target and fold.
+
 ### Battery voltage forecasting (UofM)
 
-This example uses the *UofM Pouch Cell Voltage and Expansion Cyclic Aging Dataset* (Mohtat, Siegel, Stefanopoulou and
-Lee, 2021; CC BY 4.0). Download `data.zip` from
-the [University of Michigan Deep Blue Data repository](https://deepblue.lib.umich.edu/data/concern/data_sets/5d86p0488)
-([dataset DOI](https://doi.org/10.7302/7tw1-kc35)). If you download the full `5d86p0488.zip` archive, first extract the
-nested `data.zip`.
-
-From the repository root, extract the original CSV for cell `01`, replacing the archive path with your local path:
+The [UofM Pouch Cell Voltage and Expansion Cyclic Aging Dataset](https://deepblue.lib.umich.edu/data/concern/data_sets/5d86p0488) (Mohtat, Siegel, Stefanopoulou and Lee, 2021; CC BY 4.0; [DOI](https://doi.org/10.7302/7tw1-kc35)) is an example of temporal learning on physical measurements. Download `data.zip`; if using the full archive `5d86p0488.zip`, extract the nested `data.zip` first. From the repository root:
 
 ```bash
 mkdir -p work/data/battery/UofM
@@ -184,18 +215,11 @@ unzip /path/to/data.zip data/01/cycling_wExpansion.csv -d work/data/battery/UofM
 python spt-train.py uofm-voltage 1000 01
 ```
 
-The task `spt.tasks/uofm-voltage.json` predicts the next `Voltage [V]` from the history of `Current [mA]` and
-`Voltage [V]`. Records are indexed from zero in their original order. At cutoff 1000, the input window spans records
-991–1000 and the forecast concerns record 1001. The source `Time [s]` column expresses elapsed seconds; successive
-records may be separated by unequal time intervals.
-
-The example reserves 40 labeled records for independent evaluation. Results are written under
-`work/targets/uofm-voltage/01/1000/`.
+The [task](../spt.tasks/uofm-voltage.json) predicts the next voltage from historical current and voltage observations, with 350 Train, 100 Selection and 40 Validation positions and a window of ten records. Records are indexed from zero in their original order. At a cutoff of 1000, the final forecast concerns record 1001 when the required observations are available. Results are stored under `work/targets/uofm-voltage/01/1000/`.
 
 ### Financial OHLC forecasting
 
-The task `spt.tasks/ohlc.json` predicts financial time series from a local CSV. For this example, the expected data
-layout is:
+The [OHLC task](../spt.tasks/ohlc.json) compares historical price and volume representations using a local CSV and trading calendar:
 
 ```text
 work/data/stock/ohlc/pool/
@@ -204,59 +228,38 @@ work/data/stock/ohlc/pool/
     └── sample.csv
 ```
 
-The calendar contains one `YYYYMMDD` date per line. The CSV contains `Date,Open,Close,High,Low,Volume`, with dates in
-the same integer format. Place the corresponding example data at these paths before running:
+The calendar contains one `YYYYMMDD` key per line; the CSV columns are `Date,Open,Close,High,Low,Volume`. Provide the corresponding observations before running:
 
 ```bash
 python spt-train.py ohlc 20250530 sample
 ```
 
-For independent evaluation, copy `spt.tasks/ohlc.json` to `spt.tasks/ohlc-eval.json`, apply the three-stage settings
-shown above and set `":root": "work/targets/ohlc-eval"` in the copy. Then run:
-
-```bash
-python spt-train.py ohlc-eval 20250530 sample
-```
-
-For OHLC outputs, optional domain-specific post-processing enforces the price-order constraints. When independent
-evaluation is enabled, this adjustment uses the scores obtained during Warm selection rather than errors from the
-Evaluation interval.
+To enable independent evaluation, copy the task to `ohlc-eval.json`, override its three split counts and output root, then run `python spt-train.py ohlc-eval.json 20250530 sample`. The domain-specific OHLC adjustment uses Selection scores, not Validation errors, to resolve price-order constraints.
 
 ## Results and reproducibility
 
-| Output under the run directory               | Content                                                                                                                  |
-|----------------------------------------------|--------------------------------------------------------------------------------------------------------------------------|
-| `datasets/`                                  | Input/target tensors and metadata, including feature order, time keys, prediction origins and normalization fit boundary |
-| `models*/*_m_*.csv`, `models*/*_error_*.csv` | Warm-period predictions and per-target error summary                                                                     |
-| `models*/*_eval_*.csv`                       | Independent evaluation predictions, observed values and per-target error summary                                         |
-| `models*/*.pt`, `models*/*.json`             | Selected models' final weights and metadata, including trial and seed                                                    |
-| `results*/*_p_*.csv`                         | Final prediction and its temporal origin; repeated runs may append rows                                                  |
+By default, each experiment is organized under its output root by symbol and cutoff (`all` for an unrestricted static task). Repeated runs use separate `run-*` directories; `current-run.txt` identifies the last successfully completed run. Multiple splits have separate `round-XXXX/fold-XXXX` directories and a `summary.csv` at the run level.
 
-The OHLC example reports trimmed mean absolute error (TMAE) in the output summaries. This reporting metric is distinct
-from the configurable score used for model selection. Evaluation results concern the sequential predictions recorded
-before each corresponding model update; the final checkpoint contains the weights after the applicable training stages.
+| Output | Content |
+|---|---|
+| `datasets*/` | Input and target tensors, split membership, actual sample keys, feature order, normalization state and temporal prediction origins |
+| `models*/selection*.csv`, `models*/validation*.csv` | Static predictions and per-target error summaries |
+| `models*/*_m_*.csv`, `models*/*_eval_*.csv` | Temporal Selection and independent evaluation predictions, with associated domain error summaries |
+| `models*/*.pt`, `models*/*.joblib`, `models*/*.json` | Selected PyTorch weights or fitted scikit-learn estimators and associated metadata |
+| `results*/*_p_*.csv` | Final temporal forecast and its origin |
+| `models*/candidate_scores.csv` | Optional scores for every executed candidate and target, with model identity, trial, seed and fitting time |
+| `models*/candidate_predictions.csv` | Optional per-sample Selection actuals and predictions, with keys and temporal origins where applicable |
 
-Keep the effective task configuration, input data, relevant calendar, software versions, hardware and random seeds with
-each experiment. Compare seeded runs under the same software and hardware conditions. Use separate output roots for
-distinct experiments to keep their artifacts identifiable.
+Candidate records preserve the actual normalized values and scores used in Selection, before domain-specific post-processing. The two candidate tables are joined by `candidate_id` and `target`; group membership is available in the split metadata. Only executed trials are recorded, and only selected models are persisted. Candidate recording is optional because the prediction table grows with the candidate space and Selection size.
 
-## Research directions
+Final prediction tables are expressed in the original target units. Static output summaries use trimmed mean absolute error (TMAE), which is distinct from the configurable Selection criterion. For temporal models, the final checkpoint reflects the state after the applicable incremental and optional pseudo-label training stages. The common checkpoint loader `load_model_checkpoint(path_prefix)` restores the model and metadata; the backend prediction interface accepts the normalized input tensor. Load fitted estimators from trusted sources using a compatible software environment.
 
-The current public implementation is a numerical forecasting and comparative experimentation framework. Its next
-research directions are:
+For reproducible research, retain the task and inherited configuration, data, domain functions, split and model seeds, software versions, hardware and execution settings. Complete candidate records also enable analysis of the selection process without repeating the original candidate fits.
 
-- **Adaptive temporal representations:** investigate how different temporal organizations retain information and affect
-  learning.
-- **Multi-view collaborative learning:** study how models using different representations can exchange complementary
-  knowledge during training.
-- **Cross-target collaboration:** investigate interactions between numerical regression, directional classification and
-  event prediction.
+## Research scope
 
-These are research directions, distinct from the currently implemented regression pipeline and target-wise model
-selection. The goal is to investigate learning mechanisms through controlled experiments, using financial, battery and
-other time series as experimental domains rather than developing separate learning systems for each application.
+sptBench provides an experimental foundation for studying data representations, model selection and supervised learning mechanisms across domains. Adaptive temporal representations, the stability of model selection, multi-view learning and collaboration between learning objectives are research topics; the current public implementation provides numerical regression and the comparative learning infrastructure described above.
 
-## Citation
+## Citation and license
 
-When referring to sptBench in research, identify the repository and the release or commit used for the experiments. Cite
-the original datasets separately.
+When using sptBench in research, cite the [repository](https://github.com/dominiquehli/sptBench) and identify the release or commit used. Cite the original datasets separately. The source code is distributed under the [BSD 2-Clause License](../LICENSE).

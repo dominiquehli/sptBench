@@ -1,4 +1,5 @@
 import json
+from contextlib import contextmanager
 from itertools import repeat
 from concurrent.futures import ThreadPoolExecutor
 
@@ -11,6 +12,7 @@ from spt.__spt__.regression._train import __flatten_parameters, __set_seed, __tr
 from spt.__spt__.regression._train_target_basic import train_target
 from spt.__xfunc__.measure import tmae
 from ._candidates import candidate_output, candidate_writer
+from ._parallel import candidate_pool, ordered_cpu_results
 from .io import inverse_predictions
 from spt.task.cfg import (
     __mode,
@@ -35,7 +37,7 @@ from spt.task.regression import (
 )
 
 
-def __process_cluster_window(args, shard=None):
+def __process_cluster_window(args, shard=None, consume_cpu=None):
     symbol, step, cluster, window, tag, meta, tensor_step = args
     print(f'    --> {symbol}: step={step} cluster={cluster} window={window} tag={tag}')
 
@@ -49,7 +51,7 @@ def __process_cluster_window(args, shard=None):
 
     with candidate_writer(shard, step, cluster, window, tag, meta) as record:
         best_models, best_names, best_mses, best_preds, _, best_trials = train_target(
-            train_X, train_y, selection_X, selection_y, device, record
+            train_X, train_y, selection_X, selection_y, device, record, consume_cpu
         )
 
     for target in TARGETS:
@@ -69,7 +71,24 @@ def __process_cluster_window(args, shard=None):
     )
 
 
-def train_basic(symbol: str, step: int, allocate=None):
+@contextmanager
+def __schema_results(tasks, shards, pool):
+    if pool is not None:
+        batches = (data[c][f'w{w}'][tag] for _, _, c, w, tag, _, data in tasks)
+        with ordered_cpu_results(pool, batches) as consume:
+            yield map(__process_cluster_window, tasks, shards, repeat(consume))
+    elif __xtrain_random_seed is not None:
+        yield map(__process_cluster_window, tasks, shards)
+    else:
+        if len(CLUSTERS) > 1:
+            threads = len(CLUSTERS) if not __threads else min(len(CLUSTERS) * len(WINDOWS), __threads)
+        else:
+            threads = len(WINDOWS) if not __threads else min(len(CLUSTERS) * len(WINDOWS), __threads)
+        with ThreadPoolExecutor(max_workers=threads) as executor:
+            yield executor.map(__process_cluster_window, tasks, shards)
+
+
+def train_basic(symbol: str, step: int, allocate=None, pool=None):
     meta = json.load(open(get_dataset_meta_file(symbol), 'r', encoding='utf-8'))
     tensor_step = torch.load(get_dataset_data_file(symbol))[__mode][f's{step}']
 
@@ -86,38 +105,29 @@ def train_basic(symbol: str, step: int, allocate=None):
 
     tasks = [(symbol, step, c, w, tag, meta, tensor_step)
              for c in CLUSTERS for w in WINDOWS for tag in FEATURES]
-    if len(CLUSTERS) > 1:
-        threads = len(CLUSTERS) if not __threads else min(len(CLUSTERS) * len(WINDOWS), __threads)
-    else:
-        threads = len(WINDOWS) if not __threads else min(len(CLUSTERS) * len(WINDOWS), __threads)
-
-    with candidate_output(symbol, allocate) as new_shard:
+    with candidate_output(symbol, allocate) as new_shard, candidate_pool(pool) as active_pool:
         shards = [new_shard() for _ in tasks] if new_shard is not None else repeat(None)
-        if __xtrain_random_seed is not None:
-            results = list(map(__process_cluster_window, tasks, shards))
-        else:
-            with ThreadPoolExecutor(max_workers=threads) as executor:
-                results = list(executor.map(__process_cluster_window, tasks, shards))
-
-    for (cluster, window, tag, best_models, best_names, best_mses, best_preds, best_trials) in results:
-        for target in TARGETS:
-            mse = best_mses[target]
-            if mse < global_best_models[target]['mse']:
-                trial = best_trials[target]
-                seed = None if __xtrain_random_seed is None else __xtrain_random_seed + trial
-                global_best_models[target] = {
-                    'cluster': cluster,
-                    'model': best_models[target],
-                    'mse': mse,
-                    'name': best_names[target],
-                    'tag': tag,
-                    'window': window,
-                    'features': meta['features'][str(cluster)][tag],
-                    'trial': trial,
-                    'seed': seed,
-                    'pseudo_label': __protocol == 'temporal' and __xtrain_pseudo_label,
-                }
-                global_best_preds[target] = best_preds[target]
+        with __schema_results(tasks, shards, active_pool) as results:
+            for (cluster, window, tag, best_models, best_names, best_mses, best_preds, best_trials) in results:
+                for target in TARGETS:
+                    mse = best_mses[target]
+                    if mse < global_best_models[target]['mse']:
+                        trial = best_trials[target]
+                        seed = None if __xtrain_random_seed is None else __xtrain_random_seed + trial
+                        global_best_models[target] = {
+                            'cluster': cluster,
+                            'model': best_models[target],
+                            'mse': mse,
+                            'name': best_names[target],
+                            'tag': tag,
+                            'window': window,
+                            'features': meta['features'][str(cluster)][tag],
+                            'trial': trial,
+                            'seed': seed,
+                            'pseudo_label': __protocol == 'temporal' and __xtrain_pseudo_label,
+                        }
+                        global_best_preds[target] = best_preds[target]
+                del best_models, best_preds
 
     for best in global_best_models.values():
         best['experiment'] = {key: meta['split'][key] for key in ('protocol', 'type', 'round', 'fold', 'split_seed')}

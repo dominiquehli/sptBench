@@ -30,9 +30,7 @@ def candidate_output(symbol, allocate=None):
             shards.append(path)
             return path
 
-        try:
-            yield new_shard
-        finally:
+        def merge():
             # Workers have closed their shards. Keep completed scores even if training raised.
             if shards:
                 dest = Path(get_model_dir(symbol))
@@ -45,6 +43,17 @@ def candidate_output(symbol, allocate=None):
                             if path.exists():
                                 with path.open(encoding='utf-8', newline='') as source:
                                     copyfileobj(source, output)
+
+        try:
+            yield new_shard
+        except BaseException as error:
+            try:
+                merge()
+            except Exception as merge_error:
+                error.add_note(f'Candidate CSV merge also failed: {merge_error!r}')
+            raise
+        else:
+            merge()
 
 
 @contextmanager

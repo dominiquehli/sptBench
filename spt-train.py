@@ -36,6 +36,7 @@ def main():
 def __run(symbol):
     from itertools import chain
 
+    from spt.__spt__.regression._parallel import candidate_pool
     from spt.dataset import dataset_create, dataset_splits
     from spt.task.path import basepath, fold_path
     from spt.regression import info, regress
@@ -48,10 +49,11 @@ def __run(symbol):
     second = next(folds, None)
     multiple = second is not None
     rows = []
-    for fold in chain([first], [] if second is None else [second], folds):
-        with fold_path(fold[2], multiple):
-            dataset_create(symbol, fold)
-            rows.extend(regress(symbol))
+    with candidate_pool() as pool:
+        for fold in chain([first], [] if second is None else [second], folds):
+            with fold_path(fold[2], multiple):
+                dataset_create(symbol, fold)
+                rows.extend(regress(symbol, pool))
     if multiple:
         with open(os.path.join(basepath(symbol), 'summary.csv'), 'w', newline='', encoding='utf-8') as f:
             writer = csv.DictWriter(f, fieldnames=rows[0].keys())
