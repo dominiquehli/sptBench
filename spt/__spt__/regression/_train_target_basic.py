@@ -40,7 +40,7 @@ def train_target(
     Dict[str, int]
 ]:
     measure = xfunc.__xfunc_global_measure
-    if measure == 'r2':
+    if xfunc.parse_xfunc(measure)[0] == 'r2':
         raise ValueError('Use r2_loss instead of r2 for model selection (lower is better)')
     __xfunc_global_measure = xfunc.get_global_xfunc(measure)
 

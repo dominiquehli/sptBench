@@ -1,7 +1,11 @@
 import importlib
 import importlib.util
+import json
+import keyword
 import os
 import sys
+from functools import partial
+from inspect import signature
 from types import ModuleType
 
 from .cfg import __cfg, __domain
@@ -31,6 +35,40 @@ __xfunc_global_measure = 'mse' if not __cfg.get('__xfunc_global_measure') \
 __missing = object()
 
 
+def parse_xfunc(declaration):
+    if not isinstance(declaration, str):
+        raise ValueError(f'Expected an xfunc declaration, got {declaration!r}')
+    name, separator, rest = declaration.partition(':')
+    name = name.strip()
+    if not name.isidentifier() or keyword.iskeyword(name):
+        raise ValueError(f'Invalid xfunc name in {declaration!r}')
+    params = {}
+    while separator:
+        key, equals, rest = rest.partition('=')
+        key = key.strip()
+        if not equals or not key.isidentifier() or keyword.iskeyword(key) or key in params:
+            raise ValueError(f'Invalid or repeated parameter {key!r} in {declaration!r}')
+        rest = rest.lstrip()
+        if rest.startswith('"'):
+            value, end = json.JSONDecoder().raw_decode(rest)
+            tail, separator, rest = rest[end:].partition(':')
+            if tail.strip():
+                raise ValueError(f'Unexpected text after {key!r} in {declaration!r}')
+        else:
+            raw, separator, rest = rest.partition(':')
+            raw = raw.strip()
+            if not raw or raw.startswith(('[', '{', "'")) or '=' in raw or '"' in raw:
+                raise ValueError(f'Expected a scalar value for {key!r} in {declaration!r}')
+            try:
+                value = json.loads(raw)
+            except json.JSONDecodeError:
+                value = raw
+        if value == '':
+            raise ValueError(f'Empty value for {key!r} in {declaration!r}')
+        params[key] = value
+    return name, params
+
+
 def __lookup(prefix, parts, name):
     for part in ('__xfunc__', *parts):
         prefix = f'{prefix}.{part}'
@@ -43,7 +81,9 @@ def __lookup(prefix, parts, name):
     return func
 
 
-def __get_xfunc(parts, name):
+def __get_xfunc(parts, declaration):
+    name, params = parse_xfunc(declaration)
+    func = __missing
     cwd = os.getcwd()
     if os.path.isdir(os.path.join(cwd, '__xfunc__')):
         # A private parent lets Python resolve relative imports without changing sys.path.
@@ -53,13 +93,19 @@ def __get_xfunc(parts, name):
             parent.__path__ = [cwd]
             sys.modules.setdefault(prefix, parent)
         func = __lookup(prefix, parts, name)
-        if func is not __missing:
-            return func
-
-    func = __lookup('spt', parts, name)
+    if func is __missing:
+        func = __lookup('spt', parts, name)
     if func is __missing:
         package = '.'.join(('__xfunc__', *parts))
         raise LookupError(f'Function {name!r} not found in local {package} under {cwd} or in spt.{package}')
+    if params:
+        try:
+            sig = signature(func)
+        except (TypeError, ValueError):
+            pass  # Some extension callables validate keywords only at invocation.
+        else:
+            sig.bind_partial(**params)
+        return partial(func, **params)
     return func
 
 

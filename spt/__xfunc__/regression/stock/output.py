@@ -2,6 +2,7 @@ import os
 
 import pandas as pd
 
+from .plot import plot_ohlc_comparison
 from spt.task import xfunc
 from spt.__spt__.regression.io import save_model_checkpoint, save_predictions_to_csv, save_errors_to_csv
 from spt.__xfunc__.measure import tmae, tmae_percent
@@ -28,11 +29,16 @@ def output_day_predictions(
         global_best_final_preds,
         eval_actls=None,
         eval_preds=None,
+        *, color='cn',
 ) -> None:
+    if color not in ('cn', 'eu'):
+        raise ValueError(f'Unknown OHLC color scheme {color!r}; expected cn or eu')
+    has_ohlc = {'Open', 'High', 'Low', 'Close'}.issubset(TARGETS)
     __xfunc_domain_adjust = None if not xfunc.__xfunc_domain_adjust \
         else xfunc.get_domain_xfunc(xfunc.__xfunc_domain_adjust)
     __xfunc_domain_plot = xfunc.get_domain_xfunc(xfunc.__xfunc_domain_plot)
-    __xfunc_domain_plot_recovery = xfunc.get_domain_xfunc(f'{xfunc.__xfunc_domain_plot}_recovery')
+    plot_name, _ = xfunc.parse_xfunc(xfunc.__xfunc_domain_plot)
+    __xfunc_domain_plot_recovery = xfunc.get_domain_xfunc(f'{plot_name}_recovery')
 
     end = meta['end']
     selection_keys = meta['selection_keys']
@@ -144,6 +150,9 @@ def output_day_predictions(
     if global_best_preds:
         csv_file = os.path.join(model_dir, f'{symbol}_d{step}_m_{__mode}.csv')
         save_predictions_to_csv(global_actls, global_best_preds, csv_file, TARGETS, key='Day', keys=selection_keys)
+        if has_ohlc:
+            path = os.path.join(model_dir, f'{symbol}_d{step}_ohlc_selection_{__mode}.png')
+            plot_ohlc_comparison(selection_keys, global_actls, global_best_preds, f'{symbol} · Selection', path, color=color)
 
     if eval_preds is not None:
         eval_keys = meta['eval_keys']
@@ -155,6 +164,9 @@ def output_day_predictions(
                     eval_preds[target][i] = value
         csv_file = os.path.join(model_dir, f'{symbol}_d{step}_eval_{__mode}.csv')
         save_predictions_to_csv(eval_actls, eval_preds, csv_file, TARGETS, key='Day', keys=eval_keys)
+        if has_ohlc:
+            path = os.path.join(model_dir, f'{symbol}_d{step}_ohlc_validation_{__mode}.png')
+            plot_ohlc_comparison(eval_keys, eval_actls, eval_preds, f'{symbol} · Validation', path, color=color)
         eval_tmae = {target: tmae(eval_actls[target], eval_preds[target]) for target in TARGETS}
         save_errors_to_csv(eval_tmae, os.path.join(model_dir, f'{symbol}_d{step}_eval_error_{__mode}.csv'), TARGETS)
 

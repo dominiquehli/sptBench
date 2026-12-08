@@ -10,6 +10,39 @@ def __parse_keys(keys):
     return pd.to_datetime([str(key).replace('-', '') for key in keys], format='%Y%m%d')
 
 
+def plot_ohlc_comparison(keys, actuals, predictions, title, path, *, color='cn'):
+    up, down = {'cn': ('#c93640', '#168052'), 'eu': ('#168052', '#c93640')}[color]
+    columns = ('Open', 'High', 'Low', 'Close')
+    actual = np.column_stack([actuals[col] for col in columns])
+    predicted = np.column_stack([predictions[col] for col in columns])
+    valid = np.isfinite(actual).all(axis=1) & np.isfinite(predicted).all(axis=1)
+    days = __parse_keys(keys)[valid]
+    x = np.arange(len(days))
+
+    fig, axes = plt.subplots(2, 1, figsize=(9, 6), sharex=True, sharey=True, layout='constrained')
+    try:
+        fig.suptitle(title)
+        for ax, label, values in zip(axes, ('Actual', 'Predicted'), (actual, predicted)):
+            opening, high, low, close = values[valid].T
+            colors = np.where(close > opening, up, np.where(close < opening, down, '#626970'))
+            ax.vlines(x, low, high, colors=colors, linewidth=1)
+            ax.bar(x, np.abs(close - opening), bottom=np.minimum(opening, close), width=0.6,
+                   color=colors, zorder=2)
+            flat = close == opening
+            ax.hlines(close[flat], x[flat] - 0.3, x[flat] + 0.3, colors=colors[flat], linewidth=1.5)
+            ax.set_title(label, loc='left')
+            ax.set_ylabel('Price')
+            ax.grid(axis='y', alpha=0.2)
+            ax.set_axisbelow(True)
+        if len(days):
+            ticks = np.linspace(0, len(days) - 1, min(7, len(days)), dtype=int)
+            axes[-1].set_xticks(ticks, days[ticks].strftime('%Y-%m-%d'))
+        axes[-1].set_xlabel('Date')
+        fig.savefig(path, dpi=180)
+    finally:
+        plt.close(fig)
+
+
 def plot_day_predictions(
         keys,
         actuals,
