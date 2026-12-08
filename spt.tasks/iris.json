@@ -1,0 +1,29 @@
+{
+  ":domain": "static",
+  ":field": "csv",
+  ":level": "sample",
+  ":mode": "basic",
+  ":objective": "classification",
+  ":protocol": "static",
+  ":pool": "examples/iris",
+  ":root": "work/targets/iris",
+  ":threads": 2,
+  "_INDEX": "Key",
+  "FEATURES_ALL": ["sepal length (cm)", "sepal width (cm)", "petal length (cm)", "petal width (cm)", "Species"],
+  "FEATURES": {
+    "PETAL": ["petal length (cm)", "petal width (cm)"],
+    "FLOWER": ["sepal length (cm)", "sepal width (cm)", "petal length (cm)", "petal width (cm)"]
+  },
+  "TARGETS": ["Species"],
+  "CLASSES": [0, 1, 2],
+  "MODELS": ["Logistic:1", "KNN:5", "GNB", "DT:4"],
+  "__xtrain_split_type": "kfold",
+  "__xtrain_split_folds": 5,
+  "__xtrain_split_selection": 20,
+  "__xtrain_split_seed": 24,
+  "__xtrain_random_seed": 24,
+  "__xtrain_random_round": 1,
+  "__xtrain_normalizer": "standard",
+  "__xtrain_refit": true,
+  "__xtrain_save_candidates": true
+}

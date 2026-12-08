@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 
 from spt.task.cfg import SPT_DATE, __pool
-from spt.task.regression import CLUSTERS, FEATURES_ALL, _INDEX
+from spt.task.regression import CLASSES, CLUSTERS, SCHEMA_FEATURES, FEATURES_ALL, TARGETS, _INDEX
 
 
 def create_clusters(symbol, fit_end):
@@ -15,23 +15,39 @@ def create_clusters(symbol, fit_end):
 
 
 def load_point_csv(symbol, cluster):
+    symbols = [symbol] if CLASSES is None else dict.fromkeys([symbol, *cluster])
+    return {key: __read_point(key, key == symbol) for key in symbols}
+
+
+def __read_point(symbol, is_target):
     path = os.path.join(__pool, f'{symbol}.csv')
-    frame = pd.read_csv(path, dtype={_INDEX: 'int64'})
+    types = {_INDEX: 'int64'}
+    columns = FEATURES_ALL
+    if CLASSES is not None:
+        types[TARGETS[0]] = 'string'
+        columns = SCHEMA_FEATURES
+    frame = pd.read_csv(path, dtype=types)
     frame = frame.loc[frame[_INDEX] <= SPT_DATE].set_index(_INDEX).sort_index()
+    if CLASSES is not None:
+        labels = frame[TARGETS[0]] if is_target else None
+        frame = frame.drop(columns=TARGETS, errors='ignore')
     frame = frame.apply(pd.to_numeric, errors='coerce').replace([np.inf, -np.inf], np.nan)
-    for name in FEATURES_ALL:
+    for name in columns:
         ratio = re.fullmatch(r'(.+)_-(>+)_(.+)', name)
         if ratio:
             left, lag, right = ratio.groups()
             prior = frame[left].reindex(frame.index - len(lag)).to_numpy()
             frame[name] = frame[right] / prior
-    frame = frame[FEATURES_ALL].replace([np.inf, -np.inf], np.nan)
+    frame = frame[columns].replace([np.inf, -np.inf], np.nan)
     start, end = int(frame.index[0]), int(frame.index[-1])
-    return {symbol: frame.reindex(pd.RangeIndex(start, end + 1, name=_INDEX))}
+    if CLASSES is not None and is_target:
+        frame[TARGETS[0]] = labels
+    return frame.reindex(pd.RangeIndex(start, end + 1, name=_INDEX))
 
 
 def load_cycling_csv(symbol, cluster):
     path = os.path.join(__pool, symbol, 'cycling_wExpansion.csv')
-    frame = pd.read_csv(path, usecols=FEATURES_ALL, nrows=SPT_DATE + 1, skip_blank_lines=False)
+    frame = pd.read_csv(path, usecols=FEATURES_ALL, dtype={TARGETS[0]: 'string'} if CLASSES is not None else None,
+                        nrows=SPT_DATE + 1, skip_blank_lines=False)
     frame.index.name = _INDEX
     return {symbol: frame[FEATURES_ALL]}

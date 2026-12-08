@@ -13,6 +13,7 @@ from spt.__spt__.regression._train_target_basic import train_target
 from spt.__xfunc__.measure import tmae
 from ._candidates import candidate_output, candidate_writer
 from ._parallel import candidate_pool, ordered_cpu_results
+from .classification import classification_metrics, finish_temporal_classification
 from .io import inverse_predictions
 from spt.task.cfg import (
     __mode,
@@ -23,7 +24,7 @@ from spt.task.path import (
     get_dataset_data_file,
     get_dataset_meta_file,
 )
-from spt.task.regression import CLUSTERS, FEATURES, TARGETS, WINDOWS, device
+from spt.task.regression import CLASSES, CLUSTERS, FEATURES, TARGETS, WINDOWS, device
 from spt.task.regression import (
     __xtrain_batch,
     __xtrain_epochs_warm,
@@ -50,14 +51,14 @@ def __process_cluster_window(args, shard=None, consume_cpu=None):
     selection_y = tensor_data['selection_y']
 
     with candidate_writer(shard, step, cluster, window, tag, meta) as record:
-        best_models, best_names, best_mses, best_preds, _, best_trials = train_target(
+        best_models, best_names, best_scores, best_preds, _, best_trials = train_target(
             train_X, train_y, selection_X, selection_y, device, record, consume_cpu
         )
 
     for target in TARGETS:
         print(f'    --> {symbol}: '
               f'target={target} step={step} window={window} cluster={cluster} tag={tag} '
-              f'model={best_names[target]} measure={best_mses[target]} trial={best_trials[target]} <--')
+              f'model={best_names[target]} measure={best_scores[target]} trial={best_trials[target]} <--')
 
     return (
         cluster,
@@ -65,7 +66,7 @@ def __process_cluster_window(args, shard=None, consume_cpu=None):
         tag,
         best_models,
         best_names,
-        best_mses,
+        best_scores,
         best_preds,
         best_trials
     )
@@ -95,7 +96,7 @@ def train_basic(symbol: str, step: int, allocate=None, pool=None):
     global_best_models = {target: {
         'cluster': '',
         'model': None,
-        'mse': float('inf'),
+        'score': float('inf'),
         'name': '',
         'tag': '',
         'window': 0,
@@ -108,16 +109,16 @@ def train_basic(symbol: str, step: int, allocate=None, pool=None):
     with candidate_output(symbol, allocate) as new_shard, candidate_pool(pool) as active_pool:
         shards = [new_shard() for _ in tasks] if new_shard is not None else repeat(None)
         with __schema_results(tasks, shards, active_pool) as results:
-            for (cluster, window, tag, best_models, best_names, best_mses, best_preds, best_trials) in results:
+            for (cluster, window, tag, best_models, best_names, best_scores, best_preds, best_trials) in results:
                 for target in TARGETS:
-                    mse = best_mses[target]
-                    if mse < global_best_models[target]['mse']:
+                    score = best_scores[target]
+                    if score < global_best_models[target]['score']:
                         trial = best_trials[target]
                         seed = None if __xtrain_random_seed is None else __xtrain_random_seed + trial
                         global_best_models[target] = {
                             'cluster': cluster,
                             'model': best_models[target],
-                            'mse': mse,
+                            'score': score,
                             'name': best_names[target],
                             'tag': tag,
                             'window': window,
@@ -131,7 +132,7 @@ def train_basic(symbol: str, step: int, allocate=None, pool=None):
 
     for best in global_best_models.values():
         best['experiment'] = {key: meta['split'][key] for key in ('protocol', 'type', 'round', 'fold', 'split_seed')}
-        best['experiment'].update(selection_score=best['mse'], measure=xfunc.__xfunc_global_measure)
+        best['experiment'].update(selection_score=best['score'], measure=xfunc.__xfunc_global_measure)
 
     if __protocol == 'static':
         from .train_static import finish_static
@@ -142,9 +143,12 @@ def train_basic(symbol: str, step: int, allocate=None, pool=None):
     for target, best in global_best_models.items():
         row = dict(best['experiment'], target=target, step=step, model=best['name'], cluster=best['cluster'],
                    window=best['window'], schema=best['tag'], trial=best['trial'], model_seed=best['seed'],
-                   validation_count=len(meta['eval_keys']), validation_tmae=None)
-        if predictions:
-            row['validation_tmae'] = tmae(meta['eval_actuals'][target], predictions[target])
+                   validation_count=len(meta['eval_keys']))
+        if CLASSES is not None:
+            metrics = classification_metrics(meta['eval_actuals'][target], predictions.get(target, []), CLASSES)
+            row.update({f'validation_{name}': value for name, value in metrics.items()})
+        else:
+            row['validation_tmae'] = tmae(meta['eval_actuals'][target], predictions[target]) if predictions else None
         rows.append(row)
     return rows
 
@@ -160,13 +164,21 @@ def __temporal(symbol, step, meta, tensor_step, global_best_models, global_best_
             best = global_best_models[target]
             tensor_data = tensor_step[best['cluster']][f"w{best['window']}"][best['tag']]
             __set_seed(best['seed'])
+            history_y = torch.cat((tensor_data['train_y'], tensor_data['selection_y']))
+            eval_y = tensor_data['eval_y']
+            if CLASSES is None:
+                history_y, eval_y = history_y.float(), eval_y.float()
             preds, _ = __train_incremental(
                 best['model'],
                 torch.cat((tensor_data['train_X'], tensor_data['selection_X'])).float(),
-                torch.cat((tensor_data['train_y'], tensor_data['selection_y'])).float(),
-                tensor_data['eval_X'].float(), tensor_data['eval_y'].float(), device
+                history_y,
+                tensor_data['eval_X'].float(), eval_y, device
             )
-            eval_preds[target] = [row[idx] for row in preds]
+            eval_preds[target] = preds if CLASSES is not None else [row[idx] for row in preds]
+
+    if CLASSES is not None:
+        finish_temporal_classification(symbol, step, meta, tensor_step, global_best_models, global_best_preds, eval_preds)
+        return eval_preds
 
     for target in TARGETS:
         best = global_best_models[target]
@@ -247,7 +259,7 @@ def __temporal(symbol, step, meta, tensor_step, global_best_models, global_best_
         step,
         global_actls,
         global_best_preds,
-        global_best_models,
+        {t: dict(best, mse=best['score']) for t, best in global_best_models.items()},
         global_best_target_preds,
         **evaluation,
     )

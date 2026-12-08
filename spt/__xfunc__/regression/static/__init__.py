@@ -3,14 +3,17 @@ import os
 import numpy as np
 import pandas as pd
 
-from spt.task.cfg import SPT_DATE, __pool
-from spt.task.regression import FEATURES_ALL, _INDEX
+from spt.task.cfg import SPT_DATE, __objective, __pool
+from spt.task.regression import FEATURES_ALL, TARGETS, _INDEX
 
 
 def load_csv(symbol, cluster):
     """Read independent numeric records in file order, with an optional Group column."""
+    types = {_INDEX: 'int64', 'Group': 'string'}
+    if __objective == 'classification':
+        types[TARGETS[0]] = 'string'
     frame = pd.read_csv(os.path.join(__pool, f'{symbol}.csv'), float_precision='round_trip',
-                        dtype={_INDEX: 'int64', 'Group': 'string'})
+                        dtype=types)
     if SPT_DATE is not None:
         frame = frame.loc[frame[_INDEX] <= SPT_DATE]
     frame = frame.set_index(_INDEX)
@@ -19,5 +22,8 @@ def load_csv(symbol, cluster):
     groups = frame['Group'].tolist() if 'Group' in frame else None
     if groups is not None and frame['Group'].isna().any():
         raise ValueError('Missing Group identifier')
-    values = frame[FEATURES_ALL].apply(pd.to_numeric, errors='raise').replace([np.inf, -np.inf], np.nan)
+    columns = [c for c in FEATURES_ALL if __objective != 'classification' or c not in TARGETS]
+    values = frame[columns].apply(pd.to_numeric, errors='raise').replace([np.inf, -np.inf], np.nan)
+    if __objective == 'classification':
+        values[TARGETS[0]] = frame[TARGETS[0]]
     return values, groups

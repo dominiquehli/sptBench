@@ -3,8 +3,8 @@ import os
 
 import torch
 
-from spt.__spt__.model.pool import DEFAULT_MODELS, MODELS as MODEL_POOL
-from .cfg import __cfg, __mode, __protocol
+from spt.__spt__.model.pool import DEFAULT_MODELS, MODEL_POOLS
+from .cfg import __cfg, __mode, __objective, __protocol
 
 
 def __method_name(key, choices):
@@ -40,7 +40,10 @@ __xtrain_epochs_warm_patience = None if not __cfg.get('__xtrain_epochs_warm_pati
 __xtrain_learning_rate = None if not __cfg.get('__xtrain_learning_rate') \
     else __cfg['__xtrain_learning_rate']
 
-__xtrain_loss_function = __method_name('__xtrain_loss_function', ('mse', 'huber'))
+if __objective == 'classification':
+    __xtrain_loss_function = __method_name('__xtrain_loss_function', ('cross_entropy',)) or 'cross_entropy'
+else:
+    __xtrain_loss_function = __method_name('__xtrain_loss_function', ('mse', 'huber'))
 
 __xtrain_loss_function_param = None if not __cfg.get('__xtrain_loss_function_param') \
     else __cfg['__xtrain_loss_function_param']
@@ -52,14 +55,15 @@ __xtrain_random_round = None if not __cfg.get('__xtrain_random_round') \
 
 __xtrain_random_seed = __cfg.get('__xtrain_random_seed', 24)
 
-__xtrain_pseudo_label = __cfg.get('__xtrain_pseudo_label', __protocol == 'temporal')
+__xtrain_pseudo_label = __cfg.get('__xtrain_pseudo_label', __protocol == 'temporal' and __objective == 'regression')
 
 __xtrain_split = {key.removeprefix('__xtrain_split_'): value for key, value in __cfg.items()
                   if key.startswith('__xtrain_split_')}
 __xtrain_refit = __cfg.get('__xtrain_refit', False)
 __xtrain_save_candidates = __cfg.get('__xtrain_save_candidates', False)
 
-MODELS = __cfg.get('MODELS', DEFAULT_MODELS)
+MODEL_POOL = MODEL_POOLS[__objective]
+MODELS = __cfg.get('MODELS', DEFAULT_MODELS if __objective == 'regression' else None)
 if not isinstance(MODELS, list) or not MODELS or any(not isinstance(m, str) or m not in MODEL_POOL for m in MODELS):
     raise ValueError(f'MODELS must be a non-empty list of registered names from {list(MODEL_POOL)}')
 if len(set(MODELS)) != len(MODELS):
@@ -120,8 +124,8 @@ def __check_features():
         if len(set(features)) != len(features):
             raise ValueError(f'Duplicate features found in schema {label!r}')
         for feature in features:
-            if __protocol == 'static' and feature in TARGETS:
-                raise ValueError(f'Static input schema {label!r} contains target {feature!r}')
+            if (__protocol == 'static' or __objective == 'classification') and feature in TARGETS:
+                raise ValueError(f'Input schema {label!r} contains target {feature!r}')
             if feature not in FEATURES_ALL:
                 raise ValueError(f'Feature {feature!r} in schema {label!r} is not defined in FEATURES_ALL')
         if ':' in label:
@@ -129,7 +133,15 @@ def __check_features():
 
 
 __check_features()
-
+SCHEMA_FEATURES = list(dict.fromkeys(feature for features in FEATURES.values() for feature in features))
+CLASSES = __cfg.get('CLASSES') if __objective == 'classification' else None
+if __objective == 'classification':
+    if len(TARGETS) != 1:
+        raise ValueError('Classification requires exactly one target')
+    if not isinstance(CLASSES, list) or len(CLASSES) < 2 or any(type(c) is not int for c in CLASSES):
+        raise ValueError('CLASSES must contain at least two integer labels')
+    if len(set(CLASSES)) != len(CLASSES):
+        raise ValueError('Duplicate labels in CLASSES')
 
 
 def __check_samples():
@@ -137,6 +149,8 @@ def __check_samples():
         raise ValueError('__xtrain_save_candidates must be a boolean')
     if type(__xtrain_pseudo_label) is not bool:
         raise ValueError('__xtrain_pseudo_label must be a boolean')
+    if __objective == 'classification' and __protocol == 'temporal' and __xtrain_pseudo_label:
+        raise ValueError('Temporal classification does not support pseudo-label training')
     if type(__xtrain_random_round) is not int or __xtrain_random_round <= 0:
         raise ValueError('__xtrain_random_round must be a positive integer')
     if __xtrain_random_seed is not None:

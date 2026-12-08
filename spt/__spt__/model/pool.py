@@ -1,13 +1,17 @@
 from functools import partial
 from typing import Callable, NamedTuple
 
-from sklearn.ensemble import ExtraTreesRegressor, RandomForestRegressor
-from sklearn.gaussian_process import GaussianProcessRegressor
+from sklearn.ensemble import ExtraTreesClassifier, ExtraTreesRegressor, RandomForestClassifier, RandomForestRegressor
+from sklearn.gaussian_process import GaussianProcessClassifier, GaussianProcessRegressor
 from sklearn.gaussian_process.kernels import ConstantKernel, Matern, RBF, WhiteKernel
 from sklearn.kernel_ridge import KernelRidge
-from sklearn.linear_model import Lasso, LinearRegression, Ridge
-from sklearn.svm import SVR
+from sklearn.linear_model import Lasso, LinearRegression, LogisticRegression, Ridge
+from sklearn.naive_bayes import GaussianNB
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.svm import SVC, SVR
+from sklearn.tree import DecisionTreeClassifier
 
+from .classifier.xgboost import xgb_classifier
 from .nn.gru import GRU
 from .nn.tcn import TCN
 from .nn.mlp import MLP
@@ -61,3 +65,30 @@ for name, estimator in [('RF', RandomForestRegressor), ('ET', ExtraTreesRegresso
     for depth in (4, None):
         MODELS[f'{name}:200:{depth or "none"}'] = __sklearn(estimator, stochastic=True, n_estimators=200,
                                                           max_depth=depth, n_jobs=1)
+
+
+CLASSIFICATION_MODELS = {name: spec for name, spec in MODELS.items()
+                         if spec.backend == 'torch'}
+for cost in (0.1, 1, 10):
+    CLASSIFICATION_MODELS[f'Logistic:{cost}'] = __sklearn(LogisticRegression, C=cost, solver='lbfgs', max_iter=1000)
+for name, estimator in [('RF', RandomForestClassifier), ('ET', ExtraTreesClassifier)]:
+    for depth in (4, None):
+        CLASSIFICATION_MODELS[f'{name}:200:{depth or "none"}'] = __sklearn(
+            estimator, stochastic=True, n_estimators=200, max_depth=depth, n_jobs=1)
+
+for cost in (1, 10, 100):
+    CLASSIFICATION_MODELS[f'SVC:rbf:{cost}'] = __sklearn(SVC, stochastic=True, C=cost, kernel='rbf',
+                                                        gamma='scale', probability=True)
+for name, kernel in [('RBF', RBF()), ('Matern32', Matern(nu=1.5))]:
+    CLASSIFICATION_MODELS[f'GPC:{name}'] = __sklearn(GaussianProcessClassifier, kernel=ConstantKernel() * kernel,
+                                                    n_restarts_optimizer=0, n_jobs=1)
+for k in (3, 5):
+    CLASSIFICATION_MODELS[f'KNN:{k}'] = __sklearn(KNeighborsClassifier, n_neighbors=k, n_jobs=1)
+CLASSIFICATION_MODELS['GNB'] = __sklearn(GaussianNB)
+for depth in (4, None):
+    CLASSIFICATION_MODELS[f'DT:{depth or "none"}'] = __sklearn(DecisionTreeClassifier, stochastic=True, max_depth=depth)
+CLASSIFICATION_MODELS['XGB:500:6'] = __sklearn(xgb_classifier, stochastic=True, n_estimators=500, learning_rate=0.01,
+                                              max_depth=6, subsample=0.8, colsample_bytree=0.8, tree_method='hist',
+                                              device='cpu', n_jobs=1)
+
+MODEL_POOLS = {'regression': MODELS, 'classification': CLASSIFICATION_MODELS}

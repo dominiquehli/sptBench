@@ -1,0 +1,32 @@
+{
+  ":domain": "stock",
+  ":field": "ohlc",
+  ":level": "day",
+  ":mode": "basic",
+  ":objective": "classification",
+  ":protocol": "temporal",
+  ":pool": "examples/ohlc/_day_csv",
+  ":root": "work/targets/ohlc-direction",
+  "__xfunc_domain_dataset_load_data": "load_direction",
+  "__xfunc_global_measure": "log_loss",
+  "FEATURES_ALL": ["Open", "High", "Low", "Close", "Volume", "Direction"],
+  "FEATURES": {
+    "PRICE": ["Open", "High", "Low", "Close"],
+    "PRICE_VOLUME": ["Open", "High", "Low", "Close", "Volume"]
+  },
+  "TARGETS": ["Direction"],
+  "CLASSES": [0, 1],
+  "CLUSTERS": [0],
+  "WINDOWS": [5],
+  "STEPS": [1],
+  "MODELS": ["GRU:32:1", "MLP:32-16"],
+  "__xtrain_split_type": "chronological",
+  "__xtrain_split_train": 60,
+  "__xtrain_split_selection": 10,
+  "__xtrain_split_validation": 20,
+  "__xtrain_loss_function": "cross_entropy",
+  "__xtrain_pseudo_label": false,
+  "__xtrain_random_round": 1,
+  "__xtrain_random_seed": 24,
+  "__xtrain_save_candidates": true
+}

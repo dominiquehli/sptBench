@@ -40,7 +40,7 @@ def save_model_checkpoint(
         **backend_meta,
         'model_files': [model_file],
         'input_shape': [window, len(features)],
-        'output_size': len(targets),
+        'output_size': len(backend_meta.get('classes', targets)),
         'step': step,
         'window': window,
         'cluster': cluster,

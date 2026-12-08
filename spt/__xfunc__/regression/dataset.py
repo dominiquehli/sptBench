@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
-from spt.task.regression import TARGETS, FEATURES_ZFILL, STEPS, WINDOWS, __xtrain_normalizer
+from spt.task.regression import CLASSES, SCHEMA_FEATURES, TARGETS, FEATURES_ZFILL, STEPS, WINDOWS, __xtrain_normalizer
 
 
 def normalize(merged, fit_part, target_cols):
@@ -12,7 +12,7 @@ def normalize(merged, fit_part, target_cols):
         raise ValueError('Insufficient observed training data to fit the normalizer')
     method = 'standard' if __xtrain_normalizer in (None, 'default') else __xtrain_normalizer
     params = {'method': method, 'columns': list(merged.columns)}
-    min_values = dict.fromkeys(TARGETS, 0.0)
+    min_values = dict.fromkeys(TARGETS if target_cols else (), 0.0)
     max_values = min_values.copy()
     means = min_values.copy()
     scales = min_values.copy()
@@ -44,6 +44,10 @@ def normalize(merged, fit_part, target_cols):
 
 def merge_data(symbol: str, data: Dict[str, pd.DataFrame], split):
     axis = data[symbol].index
+    if CLASSES is not None:
+        class_labels = data[symbol][TARGETS[0]]
+        columns = SCHEMA_FEATURES
+        data = {key: frame[columns] for key, frame in data.items()}
     feature_map = {
         key: {col: f'__target_{col}' if key == symbol else f'{key}_{col}' for col in df.columns}
         for key, df in data.items()
@@ -65,7 +69,7 @@ def merge_data(symbol: str, data: Dict[str, pd.DataFrame], split):
             merged[name] = merged[name].fillna(0) if col in (FEATURES_ZFILL or []) else merged[name].ffill()
         merged.loc[merged.index < first, list(cols.values())] = np.nan
 
-    target_cols = [feature_map[symbol][target] for target in TARGETS]
+    target_cols = [feature_map[symbol][target] for target in TARGETS] if CLASSES is None else []
     fit_end = axis[split['selection'][0] - max(STEPS)]
     merged = merged.loc[index]
     observed = observed.loc[index]
@@ -73,7 +77,7 @@ def merge_data(symbol: str, data: Dict[str, pd.DataFrame], split):
     scaled, meta = normalize(merged, fit, target_cols)
     # Share availability across candidates without removing rows from the time axis.
     inputs_valid = merged.notna().all(axis=1).rolling(max(WINDOWS)).sum().eq(max(WINDOWS))
-    valid = observed[target_cols].notna().all(axis=1)
+    valid = observed[target_cols].notna().all(axis=1) if CLASSES is None else class_labels.loc[index].notna()
     for step in STEPS:
         valid &= inputs_valid.shift(step, fill_value=False)
     planned = split['train'] + split['selection'] + split['validation']
@@ -89,6 +93,7 @@ def prepare_dataset(
         step: int,
         window: int,
         label_keys: List[int],
+        class_labels=None,
 ):
     X, y = [], []
     max_range = len(scaled_df) - window - step + 1
@@ -103,7 +108,10 @@ def prepare_dataset(
         if label_key not in label_keys:
             continue
         X.append(scaled_df[feature_cols].iloc[i:i + window].values)
-        y.append(scaled_df[target_cols].iloc[target_idx].values)
+        if class_labels is None:
+            y.append(scaled_df[target_cols].iloc[target_idx].values)
+        else:
+            y.append([class_labels.at[label_key]])
         keys['labels'].append(label_key)
         keys['origins'].append(int(scaled_df.index[i + window - 1]))
 
@@ -118,7 +126,7 @@ def prepare_dataset(
 
     return (
         np.array(X, dtype=np.float32),
-        np.array(y, dtype=np.float32),
+        np.array(y, dtype=np.float32 if class_labels is None else np.int64),
         np.array(X_rest, dtype=np.float32),
         np.expand_dims(X_target.astype(np.float32), axis=0),
         keys

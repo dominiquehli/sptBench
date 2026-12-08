@@ -68,6 +68,9 @@ __cfg = __merge_config(base_config, mode_config, __cfg)
 __protocol = __cfg.get(':protocol', 'temporal')
 if __protocol not in ('temporal', 'static'):
     raise ValueError(f'Unsupported learning protocol {__protocol!r}')
+__objective = __cfg.get(':objective', 'regression')
+if __objective not in ('regression', 'classification'):
+    raise ValueError(f'Unsupported learning objective {__objective!r}')
 index = os.getenv('SPT_DATE')
 SPT_DATE = None if index is None and __protocol == 'static' else parse_index(
     index if index is not None else datetime.now().strftime('%Y%m%d'))

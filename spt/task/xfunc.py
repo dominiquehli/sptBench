@@ -8,7 +8,7 @@ from functools import partial
 from inspect import signature
 from types import ModuleType
 
-from .cfg import __cfg, __domain
+from .cfg import __cfg, __domain, __objective
 
 __xfunc_domain_adjust = '' if not __cfg.get('__xfunc_domain_adjust') \
     else __cfg['__xfunc_domain_adjust']
@@ -28,8 +28,7 @@ __xfunc_domain_output = '' if not __cfg.get('__xfunc_domain_output') \
 __xfunc_domain_plot = '' if not __cfg.get('__xfunc_domain_plot') \
     else __cfg['__xfunc_domain_plot']
 
-__xfunc_global_measure = 'mse' if not __cfg.get('__xfunc_global_measure') \
-    else __cfg['__xfunc_global_measure']
+__xfunc_global_measure = __cfg.get('__xfunc_global_measure') or ('log_loss' if __objective == 'classification' else 'mse')
 
 
 __missing = object()
@@ -114,4 +113,10 @@ def get_domain_xfunc(name):
 
 
 def get_global_xfunc(name):
-    return __get_xfunc((), name)
+    func = __get_xfunc((), name)
+    source = func.func if isinstance(func, partial) else func
+    module = getattr(source, '__module__', None)
+    if ((__objective == 'classification' and module == 'spt.__xfunc__.measure') or
+            (__objective == 'regression' and module == 'spt.__xfunc__.classification')):
+        raise ValueError(f'Incompatible {__objective} measure {name!r}')
+    return func

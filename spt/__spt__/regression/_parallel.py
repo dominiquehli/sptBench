@@ -8,7 +8,6 @@ from time import perf_counter
 from threadpoolctl import threadpool_info, threadpool_limits
 
 from spt.__spt__.model.backend import fit_model, predict_model
-from spt.__spt__.model.pool import MODELS as MODEL_POOL
 
 
 def __init_worker():
@@ -17,9 +16,9 @@ def __init_worker():
     print(f'Candidate worker {os.getpid()}: native threads {limits}', flush=True)
 
 
-def fit_cpu(name, seed, X, y, selection_X):
+def fit_cpu(name, seed, X, y, selection_X, objective='regression', classes=None):
     start = perf_counter()
-    model = fit_model(name, X, y, seed, 'cpu')
+    model = fit_model(name, X, y, seed, 'cpu', objective, classes)
     seconds = perf_counter() - start
     predictions = predict_model(name, model, selection_X, 'cpu')
     return model, predictions, seconds
@@ -27,7 +26,7 @@ def fit_cpu(name, seed, X, y, selection_X):
 
 def worker_count():
     from spt.task.cfg import __protocol, __threads
-    from spt.task.regression import MODELS
+    from spt.task.regression import MODELS, MODEL_POOL
 
     if __protocol != 'static' or not __threads or __threads <= 1:
         return 0
@@ -55,7 +54,8 @@ def ordered_cpu_results(pool, batches):
         return
 
     from ._train_target_basic import candidate_trials
-    from spt.task.regression import MODELS
+    from spt.task.cfg import __objective
+    from spt.task.regression import CLASSES, MODELS, MODEL_POOL
 
     executor, workers = pool
     jobs = ((name, seed, batch) for batch in batches for name in MODELS
@@ -68,7 +68,7 @@ def ordered_cpu_results(pool, batches):
             name, seed, batch = job
             # Ordinary NumPy payloads avoid sharing tensor storage across processes.
             arrays = (batch[key].detach().cpu().numpy() for key in ('train_X', 'train_y', 'selection_X'))
-            pending.append(executor.submit(fit_cpu, name, seed, *arrays))
+            pending.append(executor.submit(fit_cpu, name, seed, *arrays, __objective, CLASSES))
 
     def consume():
         result = pending.popleft().result()

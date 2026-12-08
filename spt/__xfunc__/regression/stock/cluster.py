@@ -4,7 +4,7 @@ from multiprocessing import Pool
 import numpy as np
 import pandas as pd
 
-from spt.task.regression import CLUSTERS
+from spt.task.regression import CLASSES, CLUSTERS, TARGETS
 from ._data import POOL_LIST_FILE, get_trade_dates, read_data_day_csv
 
 DAYS = 20
@@ -35,6 +35,8 @@ def create_clusters(symbol: str, fit_end):
             continue
         if not isinstance(cluster, str) or not re.fullmatch(r'[ochlv][1-9][0-9]*', cluster):
             raise ValueError(f'Invalid cluster {cluster!r}: expected 0 or oN, cN, hN, lN, vN (N > 0)')
+        if CLASSES is not None and cluster_map[cluster[0]] in TARGETS:
+            raise ValueError(f'Cluster {cluster!r} cannot use the classification target')
     if len(set(map(str, CLUSTERS))) != len(CLUSTERS):
         raise ValueError('Duplicate clusters found in CLUSTERS')
     if CLUSTERS == [0] or CLUSTERS == ['0']:

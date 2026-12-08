@@ -2,14 +2,14 @@ from math import isfinite
 from time import perf_counter
 from typing import Dict, Tuple, Any
 
+import numpy as np
 import torch
 
 from spt.task import xfunc
 from spt.__spt__.model.backend import copy_model, fit_model, predict_model
-from spt.__spt__.model.pool import MODELS as MODEL_POOL
 from spt.__spt__.regression._train import __train_incremental, train_candidate
-from spt.task.cfg import __protocol
-from spt.task.regression import MODELS, TARGETS
+from spt.task.cfg import __objective, __protocol
+from spt.task.regression import CLASSES, MODEL_POOL, MODELS, TARGETS
 from spt.task.regression import (
     __xtrain_batch,
     __xtrain_random_round,
@@ -40,11 +40,11 @@ def train_target(
     Dict[str, int]
 ]:
     measure = xfunc.__xfunc_global_measure
-    if xfunc.parse_xfunc(measure)[0] == 'r2':
+    if __objective == 'regression' and xfunc.parse_xfunc(measure)[0] == 'r2':
         raise ValueError('Use r2_loss instead of r2 for model selection (lower is better)')
     __xfunc_global_measure = xfunc.get_global_xfunc(measure)
 
-    if __protocol == 'temporal':
+    if __protocol == 'temporal' and __objective == 'regression':
         # The incremental trainer consumes the original neural-network tensor precision.
         train_X, train_y = train_X.float(), train_y.float()
         selection_X, selection_y = selection_X.float(), selection_y.float()
@@ -53,7 +53,7 @@ def train_target(
     best: Dict[str, Dict[str, Any]] = {
         target: {
             'model': None,
-            'mse': float('inf'),
+            'score': float('inf'),
             'name': '',
             'pred': [],
             'trial': None
@@ -62,7 +62,7 @@ def train_target(
 
     for name in MODELS:
         best_current_model: Dict[str, object] = {}
-        best_current_mse: Dict[str, float] = {dim: float('inf') for dim in TARGETS}
+        best_current_score: Dict[str, float] = {dim: float('inf') for dim in TARGETS}
         best_current_preds: Dict[str, list] = {}
         best_current_trials: Dict[str, int] = {}
 
@@ -73,7 +73,7 @@ def train_target(
             else:
                 if record_candidate is not None:
                     start = perf_counter()
-                model = fit_model(name, train_X, train_y, seed, device)
+                model = fit_model(name, train_X, train_y, seed, device, __objective, CLASSES)
                 if record_candidate is not None:
                     fit_seconds = perf_counter() - start
                 if __protocol == 'static':
@@ -85,23 +85,27 @@ def train_target(
                 record_target = record_candidate(name, trial, seed, measure, fit_seconds, actuals, current_preds)
             for idx, target in enumerate(TARGETS):
                 y_actl = [row[idx] for row in actuals]
-                y_pred = [row[idx] for row in current_preds]
-                mse = __xfunc_global_measure(y_actl, y_pred)
+                if __objective == 'classification':
+                    y_pred = current_preds
+                    score = __xfunc_global_measure(np.asarray(y_actl), np.asarray(y_pred))
+                else:
+                    y_pred = [row[idx] for row in current_preds]
+                    score = __xfunc_global_measure(y_actl, y_pred)
                 if record_candidate is not None:
-                    record_target(idx, target, mse)
-                if isfinite(mse) and mse < best_current_mse[target]:
-                    best_current_mse[target] = mse
+                    record_target(idx, target, score)
+                if isfinite(score) and score < best_current_score[target]:
+                    best_current_score[target] = score
                     best_current_model[target] = copy_model(name, model)
                     best_current_preds[target] = y_pred
                     best_current_trials[target] = trial
             del model, current_preds
 
         for target in TARGETS:
-            mse = best_current_mse[target]
-            if mse < best[target]['mse']:
+            score = best_current_score[target]
+            if score < best[target]['score']:
                 best[target].update({
                     'model': best_current_model[target],
-                    'mse': mse,
+                    'score': score,
                     'name': name,
                     'pred': best_current_preds[target],
                     'trial': best_current_trials[target],
@@ -123,7 +127,7 @@ def train_target(
         names[target] = info['name']
         preds[target] = info['pred']
         trials[target] = info['trial']
-        actls[target] = [float(row[TARGETS.index(target)]) for row in actuals]
+        actls[target] = [row[TARGETS.index(target)] for row in actuals]
 
-    mses: Dict[str, float] = {dim: best[dim]['mse'] for dim in TARGETS}
-    return models, names, mses, preds, actls, trials
+    scores: Dict[str, float] = {dim: best[dim]['score'] for dim in TARGETS}
+    return models, names, scores, preds, actls, trials
