@@ -11,7 +11,7 @@ sptBench 的设计初衷是将学习实验的定义与具体实现分离。研�
 ## 主要特性
 
 - **声明式实验配置：** 通过命名特征子集、历史窗口、关联序列组合、模型配置及随机试验定义候选空间。
-- **模块化架构：** 领域函数（xfunc）与数据构造、学习及评价机制分离，各科研项目可独立提供自己的函数和任务文件。
+- **模块化架构：** 可参数化的领域函数（xfunc）与数据构造、学习及评价机制分离，各科研项目可独立提供自己的函数和任务文件。
 - **两种学习协议：** 时序增量预测，以及采用固定模型参数进行预测的静态监督学习，支持可选的重新拟合。
 - **灵活的数据划分与评价：** 支持顺序划分、滚动划分、随机划分、分组划分、K-Fold 和 Group K-Fold，模型优选与独立评价相互分离。
 - **异构模型优选：** 神经网络、线性模型、核方法、高斯过程和树集成模型使用共同的优选标准进行比较。
@@ -145,6 +145,26 @@ Train、Selection 和 Validation 的数量以记录位置计数；分组留出�
 
 领域函数负责数据加载、时序对齐及领域相关的结果处理。xfunc 加载器优先查找当前工作目录中的 `__xfunc__/` 包，再查找内置的 `spt/__xfunc__/`。函数以函数级而非整个模块级进行覆盖，科研项目可以只实现需要扩展的函数，其余函数继续使用内置实现。全局评价函数从包根目录导出，领域函数从 `__xfunc__/regression/<domain>/` 导出，支持包内相对导入。所选领域仍需具有对应的领域默认配置。`:pool` 和 `:root` 的相对路径以 sptBench 仓库为基准，外部项目可以使用绝对路径。
 
+### 参数化 xfunc
+
+内置及本地 xfunc 声明均支持可选的命名参数：
+
+```text
+function_name:key=value:key=value
+```
+
+例如，以下任务配置使用鲁棒 Selection 指标，去除绝对值最大的两个残差后计算 MSE：
+
+```json
+{
+  "__xfunc_global_measure": "mse_robust:k=2"
+}
+```
+
+也可以使用 `tmae:trim=0.1` 作为 Selection 指标。参数值支持字符串、整数、浮点数、布尔值（`true`、`false`）及 `null`。包含 `:` 或 `=` 的字符串值使用双引号包裹（在外层 JSON 字符串中转义引号）。参数以命名参数形式绑定至解析得到的函数，无参数的函数声明保持原有语义。本地函数优先的查找机制保持不变，参数错误直接报告，不回退至内置函数。包含参数的完整评价函数声明保存在模型 Checkpoint 元数据和候选评分表中。
+
+对于股票绘图，根据绘图函数的基础名称追加 `_recovery` 来查找对应的误差绘图函数；绘图函数的绑定参数不会自动传递给该误差绘图函数。
+
 ## 安装与运行
 
 在仓库根目录创建 Python 环境，并安装 [requirements.txt](../requirements.txt) 中指定的依赖。参考环境为 Linux x86-64 和 CPython 3.13。
@@ -168,73 +188,56 @@ python spt-train.py TASK SYMBOL        # 静态任务，全部可用记录
 
 ## 应用示例
 
-### 静态表格回归
+仓库在 [`examples/`](../examples/) 中提供应用数据，并在 [`spt.tasks/`](../spt.tasks/) 中提供相应的任务配置。安装依赖并激活 Python 环境后，在仓库根目录任选以下一条命令运行：
 
-将数值 CSV 文件 `sample.csv` 放在 `work/data/static/pool/` 下，包含唯一的整数键 `Key`、数值列 `x1`、`x2`、`y`，以及可选的 `Group` 列。在当前工作目录下将以下配置保存为 `static-example.json`。若有 100 条完整记录，则每个外层折包含 60 条 Train、20 条 Selection 和 20 条 Validation 记录。
-
-```json
-{
-  ":domain": "static",
-  ":field": "csv",
-  ":level": "sample",
-  ":mode": "basic",
-  ":protocol": "static",
-  ":pool": "work/data/static/pool",
-  ":root": "work/targets/static-example",
-  ":threads": 8,
-  "_INDEX": "Key",
-  "FEATURES_ALL": ["x1", "x2", "y"],
-  "FEATURES": {"X1": ["x1"], "X12": ["x1", "x2"]},
-  "TARGETS": ["y"],
-  "MODELS": ["Linear", "Ridge:1", "KRR:rbf:0.1", "RF:200:4"],
-  "__xtrain_normalizer": "standard",
-  "__xfunc_global_measure": "mse",
-  "__xtrain_split_type": "kfold",
-  "__xtrain_split_folds": 5,
-  "__xtrain_split_selection": 20,
-  "__xtrain_random_seed": 24,
-  "__xtrain_random_round": 3,
-  "__xtrain_refit": true,
-  "__xtrain_save_candidates": true
-}
+```bash
+./examples/run-cpu.sh
 ```
 
 ```bash
-python spt-train.py static-example.json sample
+./examples/run-gpu.sh
 ```
 
-静态领域默认配置提供 `WINDOWS = [1]`、`STEPS = [0]` 和 `CLUSTERS = [0]`。该任务在五个外层留出折上比较两种输入表示和四种模型配置。如果需要研究对新对象组的泛化能力，可使用 `group_kfold` 及 CSV 中的 `Group` 列，并将 `__xtrain_split_selection` 替换为适当的 `__xtrain_split_selection_groups` 组数配额。各折、各目标的获胜模型及归一化参数分别保存。
+[CPU 脚本](../examples/run-cpu.sh) 强制四项示例均使用 CPU，即使机器装有 GPU。[GPU 脚本](../examples/run-gpu.sh) 使用 CUDA 执行三个时序预测实验；两个脚本中的静态超级电容器实验均使用 scikit-learn，并在 CPU 上通过两个 Worker 运行。GPU 执行需要支持 CUDA 的 GPU 及兼容的 PyTorch 环境。
+
+| 实验 | 学习协议 | 学习任务 |
+|---|---|---|
+| OHLC 预测 | Temporal | 预测开盘价、最高价、最低价及收盘价 |
+| OHLC 独立评价 | Temporal | 使用后续观测评价获胜模型 |
+| UofM 电池电压预测 | Temporal | 根据历史电流和电压预测下一条电压记录 |
+| 超级电容器回归 | Static | 比较用于预测比电容的特征表示与回归模型 |
+
+脚本包含各个示例的具体 CLI 命令，包括任务名称、数据对象标识及时间截止键，可据此单独执行相应示例。各任务 JSON 定义候选空间和评价协议，实验结果写入 `work/`。
+
+### 超级电容器静态回归
+
+超级电容器示例使用实际实验表格数据，以材料描述符和电流密度作为输入变量，以比电容作为回归目标。`Group` 中的电极标识对应独立实验对象。按组评价将同一电极的测量记录保留在同一折的同一数据分区中，用于研究对其他电极的泛化性能。
+
+该示例展示静态学习协议、特征组合比较、异构 scikit-learn 模型优选及独立评价。在扩展实验前，可阅读其任务 JSON，了解实际特征组合、模型配置及分组划分参数。静态领域默认配置提供 `WINDOWS = [1]`、`STEPS = [0]` 和 `CLUSTERS = [0]`。
+
+对于新的静态应用，可以复用相同的领域配置，在 `FEATURES_ALL` 中声明可用的数值列，在 `FEATURES` 中定义输入特征组合，在 `TARGETS` 中指定数值预测目标。整数记录键和可选的 `Group` 列应与数值输入及目标分开定义。
 
 ### 电池电压预测（UofM）
 
-[UofM Pouch Cell Voltage and Expansion Cyclic Aging Dataset](https://deepblue.lib.umich.edu/data/concern/data_sets/5d86p0488)（Mohtat、Siegel、Stefanopoulou 和 Lee，2021；CC BY 4.0；[DOI](https://doi.org/10.7302/7tw1-kc35)）用于展示物理测量数据的时序学习。下载 `data.zip`；若下载完整的 `5d86p0488.zip`，应先提取内部的 `data.zip`。在仓库根目录执行：
+[UofM Pouch Cell Voltage and Expansion Cyclic Aging Dataset](https://deepblue.lib.umich.edu/data/concern/data_sets/5d86p0488)（Mohtat、Siegel、Stefanopoulou 和 Lee，2021；CC BY 4.0；[DOI](https://doi.org/10.7302/7tw1-kc35)）用于展示物理测量数据的时序学习。仓库提供该数据集的一个子集，数据来源及许可信息随 UofM 示例数据一同提供。
 
-```bash
-mkdir -p work/data/battery/UofM
-unzip /path/to/data.zip data/01/cycling_wExpansion.csv -d work/data/battery/UofM
-python spt-train.py uofm-voltage 1000 01
-```
-
-[任务配置](../spt.tasks/uofm-voltage.json) 根据历史电流和电压预测下一条电压记录，使用 350 个 Train、100 个 Selection 和 40 个 Validation 记录位置，窗口长度为 10。记录按照原始顺序从零开始索引。在所需观测均可用的情况下，截止键为 1000 时，最终预测对应记录 1001。结果存放在 `work/targets/uofm-voltage/01/1000/` 下。
+[电压预测任务](../spt.tasks/uofm-voltage.json) 根据历史电流和电压预测下一条电压记录。记录按照原始顺序从零开始索引。示例使用按时间顺序进行的预测与增量更新，并设置独立评价区间。仓库自带的数据子集足以运行示例，无需另外下载数据集。
 
 ### 金融 OHLC 预测
 
-[OHLC 任务](../spt.tasks/ohlc.json) 基于本地 CSV 数据与交易日历比较历史价格和成交量的不同表示方式：
+[OHLC 任务](../spt.tasks/ohlc.json) 基于仓库提供的脱敏日线序列与交易日历比较历史价格和成交量的不同表示方式。日历文件每行包含一个 `YYYYMMDD` 整数键，CSV 包含 `Date,Open,Close,High,Low,Volume` 列。
 
-```text
-work/data/stock/ohlc/pool/
-├── __date__.txt
-└── _day_csv/
-    └── sample.csv
+两个 OHLC 实验分别展示普通时序预测及具有独立评价区间的时序预测，复用相同的数据及领域函数。OHLC 领域的价格顺序约束调整使用 Selection 评分，而非 Validation 误差。
+
+当 `TARGETS` 同时包含 `Open`、`High`、`Low` 和 `Close` 时，内置股票输出函数还会生成 Selection 及适用的 Validation K 线对比图。每张图上方为真实 OHLC，下方为预测 OHLC，共享日期轴和价格轴，仅使用真实值与预测值均为有限数值的对应记录。预测 K 线采用与对应 CSV 一致的调整后数值。K 线方向由 Close 相对于 Open 的大小决定，两者相等时使用中性色。
+
+默认采用红涨绿跌，如果采用绿涨红跌，则在任务配置中加入：
+
+```json
+{
+  "__xfunc_domain_output": "output_day_predictions:color=green"
+}
 ```
-
-日历文件每行包含一个 `YYYYMMDD` 整数键，CSV 包含 `Date,Open,Close,High,Low,Volume` 列。准备对应的观测数据后执行：
-
-```bash
-python spt-train.py ohlc 20250530 sample
-```
-
-如需启用独立评价，可将任务复制为 `ohlc-eval.json`，覆盖三个数据划分数量及输出根目录，再执行 `python spt-train.py ohlc-eval.json 20250530 sample`。OHLC 领域的价格顺序约束调整使用 Selection 评分，而非 Validation 误差。
 
 ## 实验结果与可复现性
 
@@ -245,6 +248,7 @@ python spt-train.py ohlc 20250530 sample
 | `datasets*/` | 输入及目标张量、划分归属、实际样本键、特征顺序、归一化状态及时间预测起点 |
 | `models*/selection*.csv`、`models*/validation*.csv` | 静态预测结果及逐目标误差汇总 |
 | `models*/*_m_*.csv`、`models*/*_eval_*.csv` | 时序 Selection 预测、独立评价预测及相应领域误差汇总 |
+| `models*/*_ohlc_selection_*.png`、`models*/*_ohlc_validation_*.png` | 股票 OHLC 对比图，真实和预测 K 线共享坐标轴 |
 | `models*/*.pt`、`models*/*.joblib`、`models*/*.json` | 获胜 PyTorch 权重或已拟合的 scikit-learn 估计器，以及对应元数据 |
 | `results*/*_p_*.csv` | 最终时序预测及其预测起点 |
 | `models*/candidate_scores.csv` | 可选记录，每个实际执行的候选及目标的评分、模型身份、Trial、Seed 和拟合耗时 |
@@ -255,6 +259,25 @@ python spt-train.py ohlc 20250530 sample
 最终预测结果表使用目标变量的原始数值单位。静态输出汇总采用截尾平均绝对误差（TMAE），与可配置的 Selection 指标相互独立。时序模型的最终 Checkpoint 对应执行适用的增量学习及可选伪标签训练之后的模型状态。公共函数 `load_model_checkpoint(path_prefix)` 恢复模型和元数据，后端预测接口接收归一化后的输入张量。已拟合模型应来自可信来源，并在兼容的软件环境中加载。
 
 为复现实验，应保留任务及继承配置、输入数据、领域函数、划分和模型种子、软件版本、硬件及执行参数。完整候选记录还使研究者能够在不重复初始模型拟合的情况下分析模型优选过程。
+
+## Agentic 科研实验
+
+sptBench 的声明式接口同样适合 Codex 等编程 Agent。Agent 可以将科研问题转换为任务 JSON，通过 CLI 执行实验并分析结构化结果，而无需重新实现公共学习流程。人工操作与 Agent 辅助实验使用同一套接口，无需专门的 Agent API 或图形界面。
+
+[科研 Agent 指南](AGENTS.md) 说明推荐的实验工作流程、配置与扩展边界以及科研评价协议。启动科研 Agent 会话时，应要求其首先阅读该指南和本 README。
+
+典型工作流程如下：
+
+1. 为 Agent 提供项目仓库和科研数据，要求其阅读指南、相关任务配置、领域默认配置、模型注册表及 xfunc 接口。
+2. 确定科学目标、数据划分协议及计算预算。由 Agent 生成任务 JSON，声明特征组合、候选模型、随机试验次数及并行度，仅在需要时编写本地 xfunc 扩展函数。
+3. 通过 `./examples/run-cpu.sh` 或 `./examples/run-gpu.sh` 执行自带示例，熟悉实验工作流程。对于新的实验，在独立科研工作目录中执行 `spt-train.py`。如果分析需要全部候选评分或预测，而非仅获胜模型，则启用 `__xtrain_save_candidates`。
+4. 分析实验结果、划分元数据及完整候选记录。在开发数据上迭代实验设计，将独立 Validation 留给最终确定的实验方案。
+
+例如，可以直接向编程 Agent 发出以下指令：
+
+> 阅读 `docs/AGENTS.md`、`docs/README.md` 及相关源码。以仓库自带的超级电容器示例为基础，检查数据集和任务配置，设计包含多种特征组合及已注册回归模型的比较实验，采用按组划分，使同一电极的测量记录处于同一数据分区。固定划分种子和模型种子，启用完整候选记录，并依据可用 CPU 和内存设置 `:threads`。执行实验，报告实际候选训练数量及获胜模型，并按特征组合和模型家族分析 Selection 评分。使用独立 Validation 数据评价最终确定的实验方案。将任务配置、实验结果路径及分析报告保存在独立科研工作目录中。复用现有学习引擎，不修改其核心源码。
+
+这一工作方式将实验设计与实验执行分离。扩大候选空间通常只需要修改实验声明，而非增加训练代码；候选调度、模型优选和结果持久化由公共引擎负责。Agent 可以直接依据保存的结果生成分析脚本、统计表及图表。科研人员仍负责科学问题、评价协议及实验结果的解释。
 
 ## 研究方向
 

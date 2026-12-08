@@ -1,0 +1,27 @@
+{
+  ":domain": "static",
+  ":field": "csv",
+  ":level": "sample",
+  ":mode": "basic",
+  ":protocol": "static",
+  ":pool": "examples/supercapacitor",
+  ":root": "work/targets/supercapacitor",
+  ":threads": 2,
+  "_INDEX": "Key",
+  "FEATURES_ALL": ["SSA", "Vp", "PS", "Smicro", "Vmicro", "C", "N", "O", "ID/IG", "Voltage", "CD", "LogCD", "Csp"],
+  "FEATURES": {
+    "RAW": ["SSA", "Vp", "PS", "Smicro", "Vmicro", "C", "N", "O", "ID/IG", "Voltage", "CD"],
+    "LOGCD": ["SSA", "Vp", "PS", "Smicro", "Vmicro", "C", "N", "O", "ID/IG", "Voltage", "LogCD"]
+  },
+  "TARGETS": ["Csp"],
+  "MODELS": ["Linear", "Ridge:1", "KRR:rbf:0.1", "RF:200:4"],
+  "__xtrain_split_type": "group_kfold",
+  "__xtrain_split_folds": 5,
+  "__xtrain_split_selection_groups": 14,
+  "__xtrain_split_seed": 24,
+  "__xtrain_random_seed": 24,
+  "__xtrain_random_round": 1,
+  "__xtrain_normalizer": "standard",
+  "__xtrain_refit": true,
+  "__xtrain_save_candidates": true
+}

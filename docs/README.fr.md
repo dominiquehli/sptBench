@@ -11,7 +11,7 @@ L'implémentation actuelle prend en charge la régression numérique sur des sé
 ## Principales fonctionnalités
 
 - **Expérimentation déclarative :** l'espace des candidats est défini par des sous-ensembles nommés de variables, des fenêtres historiques, des groupes de séries associées, des configurations de modèles et des essais aléatoires.
-- **Architecture modulaire :** les fonctions propres au domaine (xfunc) sont séparées des mécanismes de construction des données, d'apprentissage et d'évaluation. Chaque projet de recherche peut fournir ses propres fonctions et fichiers de tâches.
+- **Architecture modulaire :** les fonctions propres au domaine (xfunc) paramétrables sont séparées des mécanismes de construction des données, d'apprentissage et d'évaluation. Chaque projet de recherche peut fournir ses propres fonctions et fichiers de tâches.
 - **Deux protocoles d'apprentissage :** prévision temporelle incrémentale et apprentissage supervisé sur données statiques avec paramètres figés lors de la prédiction, et réentraînement facultatif.
 - **Évaluation flexible :** partitionnement chronologique, glissant, aléatoire, par groupes, K-fold et Group K-fold, avec séparation entre sélection et évaluation indépendante.
 - **Sélection de modèles hétérogènes :** réseaux de neurones, modèles linéaires, méthodes à noyaux, processus gaussiens et ensembles d'arbres comparés selon un critère commun.
@@ -145,6 +145,26 @@ Pour `kfold`, spécifier l'effectif de Selection en enregistrements ; pour `grou
 
 Les fonctions du domaine assurent le chargement, l'alignement temporel et le traitement des résultats. Le mécanisme xfunc recherche d'abord dans le package `__xfunc__/` du répertoire de travail courant, puis dans `spt/__xfunc__/`. La résolution se fait fonction par fonction : un projet peut remplacer une fonction et continuer à utiliser les autres fonctions intégrées. Les mesures globales sont exposées à la racine du package ; les fonctions du domaine sont exposées dans `__xfunc__/regression/<domain>/`. Les fonctions locales peuvent utiliser des imports relatifs au package. Le domaine choisi doit toujours disposer d'une configuration de domaine existante. Les chemins relatifs `:pool` et `:root` sont résolus depuis le dépôt sptBench ; les chemins absolus sont donc pratiques pour les projets externes.
 
+### Paramétrage des fonctions xfunc
+
+Les déclarations de fonctions xfunc, intégrées ou locales, acceptent des paramètres nommés facultatifs :
+
+```text
+function_name:key=value:key=value
+```
+
+Par exemple, la configuration suivante utilise un critère robuste de Selection qui écarte les deux plus grands résidus en valeur absolue avant de calculer la MSE :
+
+```json
+{
+  "__xfunc_global_measure": "mse_robust:k=2"
+}
+```
+
+Un autre critère de Selection possible est `tmae:trim=0.1`. Les valeurs des paramètres peuvent être des chaînes de caractères, des entiers, des nombres à virgule flottante, des booléens (`true`, `false`) ou `null`. Pour une chaîne contenant `:` ou `=`, utiliser des guillemets doubles (en les échappant dans la chaîne JSON englobante). Les paramètres sont liés par leur nom à la fonction résolue ; les déclarations sans paramètres conservent leur sémantique initiale. La priorité donnée aux fonctions locales reste inchangée et les paramètres invalides sont signalés, sans repli sur la fonction intégrée. La déclaration complète du critère, paramètres compris, est conservée dans les métadonnées des modèles sauvegardés et les scores des candidats.
+
+Pour les graphiques financiers, la fonction de représentation des erreurs associée est recherchée en ajoutant `_recovery` au nom de base de la fonction de tracé ; les paramètres de cette dernière ne lui sont pas transmis automatiquement.
+
 ## Installation et exécution
 
 Depuis la racine du dépôt, créer un environnement Python et installer les dépendances indiquées dans [requirements.txt](../requirements.txt). L'environnement de référence est Linux x86-64 avec CPython 3.13.
@@ -168,73 +188,56 @@ Pour une tâche statique comportant des candidats scikit-learn, une valeur expli
 
 ## Exemples d'application
 
-### Régression sur données tabulaires statiques
+Le dépôt contient des jeux de données d'application dans [`examples/`](../examples/) et leurs configurations de tâches dans [`spt.tasks/`](../spt.tasks/). Après avoir installé les dépendances et activé l'environnement Python, exécuter au choix l'une des commandes suivantes depuis la racine du dépôt :
 
-Placer un fichier CSV numérique `sample.csv` dans `work/data/static/pool/`, contenant une clé entière unique `Key`, les colonnes numériques `x1`, `x2`, `y` et éventuellement un identifiant `Group`. Enregistrer la tâche suivante sous `static-example.json` dans le répertoire de travail courant. Avec 100 enregistrements complets, chaque pli externe comporte 60 enregistrements de Train, 20 de Selection et 20 de Validation.
-
-```json
-{
-  ":domain": "static",
-  ":field": "csv",
-  ":level": "sample",
-  ":mode": "basic",
-  ":protocol": "static",
-  ":pool": "work/data/static/pool",
-  ":root": "work/targets/static-example",
-  ":threads": 8,
-  "_INDEX": "Key",
-  "FEATURES_ALL": ["x1", "x2", "y"],
-  "FEATURES": {"X1": ["x1"], "X12": ["x1", "x2"]},
-  "TARGETS": ["y"],
-  "MODELS": ["Linear", "Ridge:1", "KRR:rbf:0.1", "RF:200:4"],
-  "__xtrain_normalizer": "standard",
-  "__xfunc_global_measure": "mse",
-  "__xtrain_split_type": "kfold",
-  "__xtrain_split_folds": 5,
-  "__xtrain_split_selection": 20,
-  "__xtrain_random_seed": 24,
-  "__xtrain_random_round": 3,
-  "__xtrain_refit": true,
-  "__xtrain_save_candidates": true
-}
+```bash
+./examples/run-cpu.sh
 ```
 
 ```bash
-python spt-train.py static-example.json sample
+./examples/run-gpu.sh
 ```
 
-La configuration du domaine statique fournit `WINDOWS = [1]`, `STEPS = [0]` et `CLUSTERS = [0]`. Cette tâche compare deux représentations et quatre configurations de modèles sur cinq plis externes. Pour étudier la généralisation à de nouveaux groupes, utiliser `group_kfold` et une colonne `Group`, en remplaçant `__xtrain_split_selection` par un effectif approprié `__xtrain_split_selection_groups`. Le modèle retenu et sa normalisation sont sauvegardés pour chaque cible et chaque pli.
+Le [script CPU](../examples/run-cpu.sh) force l'exécution des quatre expériences sur CPU, même sur une machine équipée d'un GPU. Le [script GPU](../examples/run-gpu.sh) utilise CUDA pour les trois expériences de prévision temporelle ; l'expérience statique sur les supercondensateurs utilise scikit-learn sur CPU avec deux processus de calcul dans les deux scripts. L'exécution sur GPU nécessite un GPU compatible CUDA et un environnement PyTorch compatible.
+
+| Expérience | Protocole | Tâche d'apprentissage |
+|---|---|---|
+| Prévision OHLC | Temporel | Prévoir les prix d'ouverture, maximum, minimum et clôture |
+| OHLC avec évaluation indépendante | Temporel | Évaluer les modèles retenus sur des observations ultérieures |
+| Prévision de la tension d'une batterie UofM | Temporel | Prévoir la tension suivante à partir de l'historique du courant et de la tension |
+| Régression sur les supercondensateurs | Statique | Comparer les représentations et modèles de régression pour prédire la capacité spécifique |
+
+Les scripts contiennent les commandes individuelles, notamment les noms des tâches, les symboles et les clés de borne temporelle. Ils peuvent servir de point de départ pour exécuter les exemples séparément. Les configurations définissent l'espace des candidats et le protocole d'évaluation ; les résultats sont écrits dans `work/`.
+
+### Régression statique sur les supercondensateurs
+
+L'exemple des supercondensateurs utilise des données expérimentales tabulaires, avec les descripteurs des matériaux et la densité de courant comme variables d'entrée, et la capacité spécifique comme cible de régression. Un identifiant d'électrode dans `Group` représente l'objet expérimental. L'évaluation par groupes maintient les mesures d'une même électrode dans une même partition au sein d'un pli et évalue la généralisation à d'autres électrodes.
+
+Cet exemple illustre le protocole statique, la comparaison des jeux de variables, la sélection de modèles scikit-learn hétérogènes et l'évaluation indépendante. Consulter sa configuration JSON pour connaître les jeux de variables, les configurations de modèles et les paramètres de partitionnement par groupes avant d'étendre l'expérience. Le domaine statique fournit `WINDOWS = [1]`, `STEPS = [0]` et `CLUSTERS = [0]`.
+
+Pour une nouvelle application statique, utiliser la même configuration de domaine et déclarer les colonnes numériques disponibles dans `FEATURES_ALL`, les jeux de variables d'entrée dans `FEATURES` et les cibles numériques dans `TARGETS`. Conserver l'identifiant entier des enregistrements et la colonne facultative `Group` séparément des entrées et cibles numériques.
 
 ### Prévision de la tension d'une batterie (UofM)
 
-Le [UofM Pouch Cell Voltage and Expansion Cyclic Aging Dataset](https://deepblue.lib.umich.edu/data/concern/data_sets/5d86p0488) (Mohtat, Siegel, Stefanopoulou et Lee, 2021 ; CC BY 4.0 ; [DOI](https://doi.org/10.7302/7tw1-kc35)) illustre l'apprentissage temporel sur des mesures physiques. Télécharger `data.zip` ; si l'archive complète `5d86p0488.zip` est utilisée, extraire d'abord le fichier `data.zip` qu'elle contient. Depuis la racine du dépôt :
+Le [UofM Pouch Cell Voltage and Expansion Cyclic Aging Dataset](https://deepblue.lib.umich.edu/data/concern/data_sets/5d86p0488) (Mohtat, Siegel, Stefanopoulou et Lee, 2021 ; CC BY 4.0 ; [DOI](https://doi.org/10.7302/7tw1-kc35)) illustre l'apprentissage temporel sur des mesures physiques. Le dépôt contient un extrait de ce jeu de données ; les informations de provenance et de licence accompagnent les données de l'exemple UofM.
 
-```bash
-mkdir -p work/data/battery/UofM
-unzip /path/to/data.zip data/01/cycling_wExpansion.csv -d work/data/battery/UofM
-python spt-train.py uofm-voltage 1000 01
-```
-
-La [tâche](../spt.tasks/uofm-voltage.json) prévoit la tension suivante à partir de l'historique du courant et de la tension, avec 350 positions de Train, 100 de Selection et 40 de Validation, et une fenêtre de dix enregistrements. Les enregistrements sont indexés à partir de zéro, dans leur ordre d'origine. Pour la borne 1000, la prévision finale porte sur l'enregistrement 1001 lorsque les observations nécessaires sont disponibles. Les résultats se trouvent dans `work/targets/uofm-voltage/01/1000/`.
+La [tâche de prévision de la tension](../spt.tasks/uofm-voltage.json) prévoit la prochaine observation de tension à partir de l'historique du courant et de la tension. Les enregistrements sont indexés à partir de zéro, dans leur ordre d'origine. L'exemple utilise des prévisions chronologiques et des mises à jour incrémentales, avec un intervalle d'évaluation indépendante. L'extrait fourni suffit pour exécuter l'exemple, sans téléchargement supplémentaire du jeu de données.
 
 ### Prévision de séries financières OHLC
 
-La [tâche OHLC](../spt.tasks/ohlc.json) compare des représentations historiques de prix et de volumes à partir d'un CSV local et d'un calendrier de cotation :
+La [tâche OHLC](../spt.tasks/ohlc.json) compare des représentations historiques de prix et de volumes à partir d'une série quotidienne anonymisée et de son calendrier de cotation fournis dans le dépôt. Le calendrier contient une clé `YYYYMMDD` par ligne ; les colonnes du CSV sont `Date,Open,Close,High,Low,Volume`.
 
-```text
-work/data/stock/ohlc/pool/
-├── __date__.txt
-└── _day_csv/
-    └── sample.csv
+Les deux expériences OHLC illustrent la prévision temporelle ordinaire et la prévision avec un intervalle d'évaluation indépendante. Elles réutilisent les mêmes données et fonctions du domaine. L'ajustement propre au domaine OHLC utilise les scores de Selection, et non les erreurs de Validation, pour satisfaire les contraintes d'ordre entre les prix.
+
+Lorsque `TARGETS` contient `Open`, `High`, `Low` et `Close`, la fonction intégrée de sortie des séries financières génère également des comparaisons en chandeliers japonais pour Selection et, si elle existe, Validation. Chaque figure présente les valeurs OHLC observées en haut et les valeurs prédites en bas, avec des axes communs de dates et de prix. Elle utilise les mêmes observations pour lesquelles toutes les valeurs sont finies des deux côtés, ainsi que les prédictions ajustées enregistrées dans le CSV correspondant. La direction du chandelier est définie par la position de Close par rapport à Open, avec une couleur neutre en cas d'égalité.
+
+Par défaut, les chandeliers haussiers sont rouges et les chandeliers baissiers sont verts. Pour utiliser le vert à la hausse et le rouge à la baisse, ajouter le paramètre suivant à la configuration de la tâche :
+
+```json
+{
+  "__xfunc_domain_output": "output_day_predictions:color=green"
+}
 ```
-
-Le calendrier contient une clé `YYYYMMDD` par ligne ; les colonnes du CSV sont `Date,Open,Close,High,Low,Volume`. Placer les observations correspondantes avant de lancer :
-
-```bash
-python spt-train.py ohlc 20250530 sample
-```
-
-Pour activer l'évaluation indépendante, copier la tâche vers `ohlc-eval.json`, redéfinir les trois effectifs et le répertoire racine des résultats, puis exécuter `python spt-train.py ohlc-eval.json 20250530 sample`. L'ajustement propre au domaine OHLC utilise les scores de Selection, et non les erreurs de Validation, pour satisfaire les contraintes d'ordre entre les prix.
 
 ## Résultats et reproductibilité
 
@@ -245,6 +248,7 @@ Par défaut, chaque expérience est organisée sous son répertoire racine par s
 | `datasets*/` | Tenseurs d'entrée et cibles, appartenance aux partitions, clés effectives, ordre des variables, paramètres de normalisation et origines temporelles de prévision |
 | `models*/selection*.csv`, `models*/validation*.csv` | Prédictions statiques et bilans des erreurs par variable cible |
 | `models*/*_m_*.csv`, `models*/*_eval_*.csv` | Prévisions temporelles de Selection et d'évaluation indépendante, avec les bilans d'erreurs propres au domaine |
+| `models*/*_ohlc_selection_*.png`, `models*/*_ohlc_validation_*.png` | Comparaisons OHLC en chandeliers japonais, valeurs observées et prédites sur des axes communs |
 | `models*/*.pt`, `models*/*.joblib`, `models*/*.json` | Poids PyTorch ou estimateurs scikit-learn ajustés des modèles retenus, et métadonnées associées |
 | `results*/*_p_*.csv` | Prévision temporelle finale et son origine |
 | `models*/candidate_scores.csv` | Scores facultatifs de chaque candidat exécuté et de chaque cible, identité du modèle, essai, graine et temps d'ajustement |
@@ -255,6 +259,25 @@ Les enregistrements des candidats conservent les valeurs normalisées et les sco
 Les tables finales de prédictions sont exprimées dans les unités d'origine des cibles. Les bilans statiques utilisent la moyenne tronquée des erreurs absolues (TMAE), distincte du critère configurable de Selection. Pour les modèles temporels, la sauvegarde finale correspond à l'état obtenu après les phases d'apprentissage incrémental et, le cas échéant, sur pseudo-étiquettes. La fonction commune `load_model_checkpoint(path_prefix)` restaure le modèle et ses métadonnées ; l'interface de prédiction du backend reçoit le tenseur d'entrée normalisé. Charger les estimateurs sauvegardés provenant de sources de confiance dans un environnement logiciel compatible.
 
 Pour reproduire une expérience, conserver la tâche et les configurations héritées, les données, les fonctions du domaine, les graines de partitionnement et de modèle, les versions logicielles, le matériel et les paramètres d'exécution. Les enregistrements complets des candidats permettent également d'analyser le processus de sélection sans répéter les ajustements initiaux.
+
+## Expérimentation agentique
+
+L'interface déclarative est également adaptée aux agents de programmation tels que Codex. Un agent peut traduire une question de recherche en tâches JSON, les exécuter en ligne de commande et analyser les résultats structurés, sans réimplémenter la chaîne d'apprentissage commune. Les expériences pilotées directement par un chercheur ou assistées par un agent utilisent la même interface ; aucune API agentique spécifique ni interface graphique n'est nécessaire.
+
+Le [guide des agents de recherche](AGENTS.md) décrit la démarche recommandée, les limites des configurations et extensions, ainsi que le protocole expérimental. Demander à l'agent de lire ce guide et le présent README au début d'une session de recherche.
+
+Une démarche type consiste à :
+
+1. Donner à l'agent accès au dépôt et aux données de recherche. Lui demander de lire le guide, les configurations de tâches pertinentes, les configurations de domaine, le registre des modèles et les interfaces xfunc.
+2. Définir l'objectif scientifique, le protocole de partitionnement et le budget de calcul. L'agent prépare les tâches JSON en déclarant les jeux de variables, les modèles candidats, les essais aléatoires et le parallélisme, avec des extensions xfunc locales uniquement si nécessaire.
+3. Exécuter les exemples fournis avec `./examples/run-cpu.sh` ou `./examples/run-gpu.sh` pour se familiariser avec la démarche. Pour les nouvelles expériences, exécuter `spt-train.py` depuis l'espace de travail du projet. Activer `__xtrain_save_candidates` lorsque l'analyse nécessite les scores ou les prédictions de tous les candidats plutôt que des seuls modèles retenus.
+4. Analyser les résultats, les métadonnées du partitionnement et les enregistrements des candidats. Faire évoluer le protocole expérimental sur les données de développement et réserver la partition indépendante Validation à l'évaluation du protocole finalisé.
+
+Par exemple, on peut donner à un agent de programmation l'instruction suivante :
+
+> Lis `docs/AGENTS.md`, `docs/README.md` et les fichiers sources pertinents. À partir de l'exemple fourni sur les supercondensateurs, examine le jeu de données et sa configuration. Conçois une expérience comparative avec plusieurs jeux de variables et modèles de régression enregistrés, en utilisant des partitionnements par groupes pour maintenir ensemble les mesures d'une même électrode. Utilise des graines de partitionnement et de modèle fixées, active l'enregistrement des candidats et règle `:threads` en fonction du CPU et de la mémoire disponibles. Exécute l'expérience, indique les nombres de candidats effectivement exécutés et les modèles retenus, puis analyse les scores de Selection par jeu de variables et famille de modèles. Évalue le protocole finalisé sur les données indépendantes de Validation. Conserve la tâche, les chemins des résultats et l'analyse dans un espace de travail de recherche distinct. Utilise le moteur d'apprentissage existant sans modifier son code source.
+
+Cette démarche sépare la conception des expériences de leur exécution. L'agrandissement de l'espace des candidats se traduit généralement par une modification de la spécification plutôt que par l'écriture de code d'entraînement supplémentaire ; le moteur commun assure l'ordonnancement des candidats, la sélection des modèles et la sauvegarde des résultats. L'agent peut produire des scripts d'analyse, des tableaux et des figures à partir des résultats enregistrés. Le chercheur reste responsable de la question scientifique, du protocole d'évaluation et de l'interprétation des résultats.
 
 ## Perspectives de recherche
 

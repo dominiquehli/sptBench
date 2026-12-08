@@ -1,0 +1,57 @@
+{
+  ":domain": "stock",
+  ":field": "ohlc",
+  ":level": "day",
+  ":mode": "basic",
+  ":pool": "examples/ohlc/_day_csv",
+  ":root": "work/targets/ohlc-eval",
+  "__xtrain_split_validation": 20,
+  "CLUSTERS": [
+    0
+  ],
+  "FEATURES_ALL": [
+    "Close_->_Open",
+    "Close_->_Close",
+    "Close_->_High",
+    "Close_->_Low",
+    "Volume_->_Volume",
+    "Open",
+    "Close",
+    "High",
+    "Low",
+    "Volume"
+  ],
+  "FEATURES": {
+    "BASE": [
+      "Open",
+      "Close",
+      "High",
+      "Low",
+      "Volume"
+    ],
+    "CHANGE": [
+      "Close_->_Open",
+      "Close_->_Close",
+      "Close_->_High",
+      "Close_->_Low",
+      "Volume_->_Volume",
+      "Open",
+      "Close",
+      "High",
+      "Low",
+      "Volume"
+    ]
+  },
+  "STEPS": [
+    1
+  ],
+  "TARGETS": [
+    "Open",
+    "Close",
+    "High",
+    "Low"
+  ],
+  "WINDOWS": [
+    5
+  ]
+}

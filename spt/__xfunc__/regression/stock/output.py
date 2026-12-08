@@ -29,10 +29,10 @@ def output_day_predictions(
         global_best_final_preds,
         eval_actls=None,
         eval_preds=None,
-        *, color='cn',
+        *, color='red',
 ) -> None:
-    if color not in ('cn', 'eu'):
-        raise ValueError(f'Unknown OHLC color scheme {color!r}; expected cn or eu')
+    if color not in ('red', 'green'):
+        raise ValueError(f'Unknown OHLC color scheme {color!r}; expected red or green')
     has_ohlc = {'Open', 'High', 'Low', 'Close'}.issubset(TARGETS)
     __xfunc_domain_adjust = None if not xfunc.__xfunc_domain_adjust \
         else xfunc.get_domain_xfunc(xfunc.__xfunc_domain_adjust)

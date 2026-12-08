@@ -10,8 +10,8 @@ def __parse_keys(keys):
     return pd.to_datetime([str(key).replace('-', '') for key in keys], format='%Y%m%d')
 
 
-def plot_ohlc_comparison(keys, actuals, predictions, title, path, *, color='cn'):
-    up, down = {'cn': ('#c93640', '#168052'), 'eu': ('#168052', '#c93640')}[color]
+def plot_ohlc_comparison(keys, actuals, predictions, title, path, *, color='red'):
+    up, down = {'red': ('#c93640', '#168052'), 'green': ('#168052', '#c93640')}[color]
     columns = ('Open', 'High', 'Low', 'Close')
     actual = np.column_stack([actuals[col] for col in columns])
     predicted = np.column_stack([predictions[col] for col in columns])

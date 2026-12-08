@@ -11,7 +11,7 @@ The current implementation supports numerical regression on time series and stat
 ## Main features
 
 - **Declarative experiments:** named feature schemas, historical windows, groups of related series, registered model configurations and random trials define the candidate space.
-- **Modular architecture:** domain-specific functions (xfunc) are separated from the dataset, learning and evaluation infrastructure. Independent research projects can supply their own functions and task files.
+- **Modular architecture:** parameterized domain-specific functions (xfunc) are separated from the dataset, learning and evaluation infrastructure. Independent research projects can supply their own functions and task files.
 - **Two learning protocols:** incremental temporal forecasting and supervised learning with frozen predictions on static data, including optional refitting.
 - **Flexible evaluation:** chronological, rolling, random, group, K-fold and group K-fold data splitting, with a separate selection phase and independent evaluation phase.
 - **Heterogeneous model selection:** neural networks, linear models, kernel methods, Gaussian processes and tree ensembles compete using a common selection criterion.
@@ -145,6 +145,26 @@ For `kfold`, specify the Selection record count; for `group_kfold`, specify the 
 
 Domain functions handle loading, temporal alignment and domain-specific processing. The xfunc loader first looks in the current working directory's `__xfunc__/` package, then in `spt/__xfunc__/`. The lookup is function-level: a project may override one function and continue to use other built-in functions. Global measures are exposed at the package root; domain functions are exposed under `__xfunc__/regression/<domain>/`. Local functions can use package-relative imports. The selected domain still requires an existing domain default configuration. Relative `:pool` and `:root` paths are resolved from the sptBench repository, so absolute paths are convenient for external projects.
 
+### Parameterized xfunc
+
+Both built-in and local xfunc declarations accept optional named parameters:
+
+```text
+function_name:key=value:key=value
+```
+
+For example, the following task override configures a robust Selection measure that discards the two largest absolute residuals before computing MSE:
+
+```json
+{
+  "__xfunc_global_measure": "mse_robust:k=2"
+}
+```
+
+Another possible Selection criterion is `tmae:trim=0.1`. Parameter values may be strings, integers, floating-point numbers, booleans (`true`, `false`) or `null`. Use a double-quoted string for values containing `:` or `=` (escaping the quotes within the enclosing JSON string). Parameters are bound by keyword to the resolved function; function names without parameters retain their original semantics. The local-first lookup order is unchanged, and invalid parameters are reported rather than causing a fallback to the built-in function. The complete measure declaration, including its parameters, is retained in checkpoint metadata and candidate scores.
+
+For stock plotting, the companion recovery function is resolved by appending `_recovery` to the base plot function name; parameters bound to the plot function are not automatically passed to its recovery function.
+
 ## Installation and execution
 
 From the repository root, create a Python environment and install the dependencies listed in [requirements.txt](../requirements.txt). The reference environment is Linux x86-64 with CPython 3.13.
@@ -168,73 +188,56 @@ In Static tasks containing scikit-learn candidates, explicitly setting `:threads
 
 ## Application examples
 
-### Static tabular regression
+The repository includes application datasets under [`examples/`](../examples/) and their task configurations under [`spt.tasks/`](../spt.tasks/). After installing the dependencies and activating the Python environment, run either of the following commands from the repository root:
 
-Place a numeric CSV file `sample.csv` under `work/data/static/pool/`, containing a unique integer `Key`, numeric columns `x1`, `x2`, `y`, and optionally a `Group` identifier. Store the following task as `static-example.json` in the current working directory. With 100 complete records, each outer fold uses 60 Train, 20 Selection and 20 Validation records.
-
-```json
-{
-  ":domain": "static",
-  ":field": "csv",
-  ":level": "sample",
-  ":mode": "basic",
-  ":protocol": "static",
-  ":pool": "work/data/static/pool",
-  ":root": "work/targets/static-example",
-  ":threads": 8,
-  "_INDEX": "Key",
-  "FEATURES_ALL": ["x1", "x2", "y"],
-  "FEATURES": {"X1": ["x1"], "X12": ["x1", "x2"]},
-  "TARGETS": ["y"],
-  "MODELS": ["Linear", "Ridge:1", "KRR:rbf:0.1", "RF:200:4"],
-  "__xtrain_normalizer": "standard",
-  "__xfunc_global_measure": "mse",
-  "__xtrain_split_type": "kfold",
-  "__xtrain_split_folds": 5,
-  "__xtrain_split_selection": 20,
-  "__xtrain_random_seed": 24,
-  "__xtrain_random_round": 3,
-  "__xtrain_refit": true,
-  "__xtrain_save_candidates": true
-}
+```bash
+./examples/run-cpu.sh
 ```
 
 ```bash
-python spt-train.py static-example.json sample
+./examples/run-gpu.sh
 ```
 
-The static domain defaults supply `WINDOWS = [1]`, `STEPS = [0]` and `CLUSTERS = [0]`. This task compares two input representations and four model configurations using five outer folds. To evaluate transfer to new groups, use `group_kfold` with a `Group` column, replacing `__xtrain_split_selection` with a suitable `__xtrain_split_selection_groups` count. The selected model and normalizer are saved for each target and fold.
+The [CPU script](../examples/run-cpu.sh) forces all four example experiments to run on CPU, even on a machine equipped with a GPU. The [GPU script](../examples/run-gpu.sh) uses CUDA for the three temporal forecasting experiments; the static supercapacitor experiment uses scikit-learn on CPU with two workers in both scripts. GPU execution requires a CUDA-capable GPU and a compatible PyTorch environment.
+
+| Experiment | Protocol | Learning task |
+|---|---|---|
+| OHLC forecasting | Temporal | Forecast open, high, low and close prices |
+| OHLC with independent evaluation | Temporal | Evaluate the selected models on subsequent observations |
+| UofM battery voltage forecasting | Temporal | Predict the next voltage from historical current and voltage |
+| Supercapacitor regression | Static | Compare feature representations and regression models for predicting specific capacitance |
+
+The scripts provide the individual CLI invocations, including the task names, symbols and temporal cutoff keys. They can be used as starting points for running the examples separately. The task configurations define the candidate space and evaluation protocol, and the results are written under `work/`.
+
+### Static supercapacitor regression
+
+The supercapacitor example uses experimental tabular data, with material descriptors and current density as input variables and specific capacitance as the regression target. An electrode identifier in `Group` represents the experimental object. Group-based evaluation keeps measurements from the same electrode in the same partition within a fold and assesses generalization to other electrodes.
+
+This example illustrates the static protocol, feature-schema comparison, heterogeneous scikit-learn model selection and independent evaluation. Inspect its task JSON for the actual feature subsets, model configurations and group partitioning parameters before extending the experiment. The static domain supplies `WINDOWS = [1]`, `STEPS = [0]` and `CLUSTERS = [0]`.
+
+For a new static application, use the same domain configuration and declare the available numerical columns in `FEATURES_ALL`, the input schemas in `FEATURES`, and the numerical targets in `TARGETS`. Keep the integer record identifier and optional `Group` column separate from the numerical inputs and targets.
 
 ### Battery voltage forecasting (UofM)
 
-The [UofM Pouch Cell Voltage and Expansion Cyclic Aging Dataset](https://deepblue.lib.umich.edu/data/concern/data_sets/5d86p0488) (Mohtat, Siegel, Stefanopoulou and Lee, 2021; CC BY 4.0; [DOI](https://doi.org/10.7302/7tw1-kc35)) is an example of temporal learning on physical measurements. Download `data.zip`; if using the full archive `5d86p0488.zip`, extract the nested `data.zip` first. From the repository root:
+The [UofM Pouch Cell Voltage and Expansion Cyclic Aging Dataset](https://deepblue.lib.umich.edu/data/concern/data_sets/5d86p0488) (Mohtat, Siegel, Stefanopoulou and Lee, 2021; CC BY 4.0; [DOI](https://doi.org/10.7302/7tw1-kc35)) illustrates temporal learning on physical measurements. The repository includes an extract of the dataset; the source and license information are provided with the UofM example data.
 
-```bash
-mkdir -p work/data/battery/UofM
-unzip /path/to/data.zip data/01/cycling_wExpansion.csv -d work/data/battery/UofM
-python spt-train.py uofm-voltage 1000 01
-```
-
-The [task](../spt.tasks/uofm-voltage.json) predicts the next voltage from historical current and voltage observations, with 350 Train, 100 Selection and 40 Validation positions and a window of ten records. Records are indexed from zero in their original order. At a cutoff of 1000, the final forecast concerns record 1001 when the required observations are available. Results are stored under `work/targets/uofm-voltage/01/1000/`.
+The [voltage task](../spt.tasks/uofm-voltage.json) predicts the next voltage observation from the history of current and voltage. Records are indexed from zero in their original order. The example uses chronological prediction and incremental updates, with a separate independent evaluation interval. The bundled extract is sufficient to run the example; no separate dataset download is required.
 
 ### Financial OHLC forecasting
 
-The [OHLC task](../spt.tasks/ohlc.json) compares historical price and volume representations using a local CSV and trading calendar:
+The [OHLC task](../spt.tasks/ohlc.json) compares historical price and volume representations using a bundled, anonymized daily price series and its trading calendar. The calendar contains one `YYYYMMDD` key per line; the CSV columns are `Date,Open,Close,High,Low,Volume`.
 
-```text
-work/data/stock/ohlc/pool/
-├── __date__.txt
-└── _day_csv/
-    └── sample.csv
+The two OHLC experiments illustrate ordinary temporal forecasting and forecasting with an independent evaluation interval. Both reuse the same data and domain functions. The domain-specific OHLC adjustment uses Selection scores, not Validation errors, to resolve price-order constraints.
+
+When `TARGETS` includes `Open`, `High`, `Low` and `Close`, the built-in stock output function also generates candlestick comparisons for Selection and, when available, Validation. Each figure displays actual OHLC above predicted OHLC on shared date and price axes, using the same jointly finite observations and the adjusted predictions saved in the corresponding CSV. Candle direction is determined by Close relative to Open, with a neutral color when they are equal.
+
+By default, rising candles are red and falling candles are green. To use green for rising candles and red for falling candles, add the following task override:
+
+```json
+{
+  "__xfunc_domain_output": "output_day_predictions:color=green"
+}
 ```
-
-The calendar contains one `YYYYMMDD` key per line; the CSV columns are `Date,Open,Close,High,Low,Volume`. Provide the corresponding observations before running:
-
-```bash
-python spt-train.py ohlc 20250530 sample
-```
-
-To enable independent evaluation, copy the task to `ohlc-eval.json`, override its three split counts and output root, then run `python spt-train.py ohlc-eval.json 20250530 sample`. The domain-specific OHLC adjustment uses Selection scores, not Validation errors, to resolve price-order constraints.
 
 ## Results and reproducibility
 
@@ -245,6 +248,7 @@ By default, each experiment is organized under its output root by symbol and cut
 | `datasets*/` | Input and target tensors, split membership, actual sample keys, feature order, normalization state and temporal prediction origins |
 | `models*/selection*.csv`, `models*/validation*.csv` | Static predictions and per-target error summaries |
 | `models*/*_m_*.csv`, `models*/*_eval_*.csv` | Temporal Selection and independent evaluation predictions, with associated domain error summaries |
+| `models*/*_ohlc_selection_*.png`, `models*/*_ohlc_validation_*.png` | Stock OHLC comparisons, with actual and predicted candlesticks on shared axes |
 | `models*/*.pt`, `models*/*.joblib`, `models*/*.json` | Selected PyTorch weights or fitted scikit-learn estimators and associated metadata |
 | `results*/*_p_*.csv` | Final temporal forecast and its origin |
 | `models*/candidate_scores.csv` | Optional scores for every executed candidate and target, with model identity, trial, seed and fitting time |
@@ -255,6 +259,25 @@ Candidate records preserve the actual normalized values and scores used in Selec
 Final prediction tables are expressed in the original target units. Static output summaries use trimmed mean absolute error (TMAE), which is distinct from the configurable Selection criterion. For temporal models, the final checkpoint reflects the state after the applicable incremental and optional pseudo-label training stages. The common checkpoint loader `load_model_checkpoint(path_prefix)` restores the model and metadata; the backend prediction interface accepts the normalized input tensor. Load fitted estimators from trusted sources using a compatible software environment.
 
 For reproducible research, retain the task and inherited configuration, data, domain functions, split and model seeds, software versions, hardware and execution settings. Complete candidate records also enable analysis of the selection process without repeating the original candidate fits.
+
+## Agentic experimentation
+
+The declarative interface is also intended for coding agents such as Codex. An agent can translate a research question into task JSON, execute the CLI and analyze the structured results, without reimplementing the common learning pipeline. The same interface is used for human-directed and agent-assisted experiments; no dedicated agent API or graphical interface is required.
+
+The [research agent guide](AGENTS.md) describes the recommended workflow, the configuration and extension boundaries, and the experimental protocol. Ask the agent to read this guide and the present README at the beginning of a research session.
+
+A typical workflow is:
+
+1. Give the agent access to the repository and the research data. Ask it to read the guide, the relevant task configurations, domain defaults, model registry and xfunc interfaces.
+2. Define the research objective, data partitioning protocol and computational budget. The agent prepares task JSON files specifying feature schemas, candidate models, random trials and execution parallelism, with local xfunc extensions only where needed.
+3. Run the bundled examples using `./examples/run-cpu.sh` or `./examples/run-gpu.sh` to become familiar with the workflow. For new experiments, run `spt-train.py` from the research workspace. Enable `__xtrain_save_candidates` when the analysis requires all candidate scores or predictions rather than only the selected models.
+4. Analyze the results, split metadata and candidate records. Iterate on the research design using development data, reserving independent Validation for evaluating the finalized design.
+
+For example, the following instruction can be given to a coding agent:
+
+> Read `docs/AGENTS.md`, `docs/README.md` and the relevant source files. Starting from the bundled supercapacitor example, inspect the dataset and its task configuration. Design a comparative experiment with several feature schemas and registered regression models, using group-aware splits to keep measurements from each electrode together. Use fixed split and model seeds, enable candidate records and set `:threads` according to the available CPU and memory. Execute the experiment, report the actual candidate counts and selected models, and analyze the Selection scores by feature schema and model family. Evaluate the finalized design on independent Validation data. Save the task, run paths and analysis in a separate research workspace. Use the existing learning engine and do not modify its source code.
+
+This workflow separates experimental design from execution. Increasing the candidate space generally requires changes to the specification rather than additional training code, while the common engine handles candidate scheduling, model selection and result persistence. The agent may generate analysis scripts, tables and figures directly from the saved results. The researcher remains responsible for the scientific question, evaluation protocol and interpretation of the results.
 
 ## Research scope
 

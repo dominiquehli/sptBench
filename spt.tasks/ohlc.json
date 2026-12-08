@@ -3,7 +3,7 @@
   ":field": "ohlc",
   ":level": "day",
   ":mode": "basic",
-  ":pool": "work/data/stock/ohlc/pool/_day_csv",
+  ":pool": "examples/ohlc/_day_csv",
   ":root": "work/targets/ohlc",
   "CLUSTERS": [
     0

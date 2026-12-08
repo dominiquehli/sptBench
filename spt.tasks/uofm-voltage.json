@@ -3,7 +3,7 @@
   ":field": "uofm",
   ":level": "point",
   ":mode": "basic",
-  ":pool": "work/data/battery/UofM/data",
+  ":pool": "examples/uofm",
   ":root": "work/targets/uofm-voltage",
   "__xtrain_split_train": 350,
   "__xtrain_split_validation": 40,
