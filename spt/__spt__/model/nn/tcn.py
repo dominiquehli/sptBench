@@ -1,6 +1,8 @@
 import torch.nn.functional as func
 from torch import nn
 
+from .. import neural
+
 
 class TCNBlock(nn.Module):
 
@@ -40,3 +42,13 @@ class TCN(nn.Module):
 
     def flatten_parameters(self):
         pass
+
+
+def __build(input_size, output_size, window=1, **params):
+    return TCN(input_size, output_size, **params)
+
+
+REGRESSION_MODELS = {
+    'TCN:64-64:2:1-2': neural(__build, num_channels=[64, 64], kernel_size=2, dilations=[1, 2]),
+}
+CLASSIFICATION_MODELS = REGRESSION_MODELS

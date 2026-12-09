@@ -109,7 +109,7 @@ def __get_xfunc(parts, declaration):
 
 
 def get_domain_xfunc(name):
-    return __get_xfunc(('regression', __domain), name)
+    return __get_xfunc(('train', __domain), name)
 
 
 def get_global_xfunc(name):

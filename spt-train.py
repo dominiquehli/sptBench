@@ -6,9 +6,6 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from spt._index import parse_index
-
-
 def main():
     if len(sys.argv) not in (3, 4):
         print('Usage: python spt-train.py TASK [INDEX] SYMBOL')
@@ -17,12 +14,9 @@ def main():
 
     os.environ['SPT_TASK'] = sys.argv[1]
     if len(sys.argv) == 4:
-        try:
-            os.environ['SPT_DATE'] = str(parse_index(sys.argv[2]))
-        except ValueError as e:
-            sys.exit(str(e))
+        os.environ['SPT_INDEX'] = sys.argv[2]
     else:
-        os.environ.pop('SPT_DATE', None)
+        os.environ.pop('SPT_INDEX', None)
         from spt.task.cfg import __protocol
         if __protocol != 'static':
             sys.exit('Temporal learning requires TASK INDEX SYMBOL')
@@ -36,10 +30,10 @@ def main():
 def __run(symbol):
     from itertools import chain
 
-    from spt.__spt__.regression._parallel import candidate_pool
+    from spt.__spt__.train._parallel import candidate_pool
     from spt.dataset import dataset_create, dataset_splits
     from spt.task.path import basepath, fold_path
-    from spt.regression import info, regress
+    from spt.train import info, train
     print()
     print(f'======================== {symbol} ========================')
     info(symbol)
@@ -53,7 +47,7 @@ def __run(symbol):
         for fold in chain([first], [] if second is None else [second], folds):
             with fold_path(fold[2], multiple):
                 dataset_create(symbol, fold)
-                rows.extend(regress(symbol, pool))
+                rows.extend(train(symbol, pool))
     if multiple:
         with open(os.path.join(basepath(symbol), 'summary.csv'), 'w', newline='', encoding='utf-8') as f:
             writer = csv.DictWriter(f, fieldnames=rows[0].keys())

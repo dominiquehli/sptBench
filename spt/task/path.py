@@ -1,9 +1,10 @@
 
+import hashlib
 import os
 import tempfile
 from contextlib import contextmanager
 
-from .cfg import SPT_DATE
+from .cfg import SPT_INDEX
 from .cfg import __cfg, __mode, __root
 
 label = '' if not __cfg.get('__output_label') else f"_{__cfg['__output_label']}"
@@ -28,8 +29,23 @@ def fold_path(split, multiple):
         __fold_dir = previous
 
 
+def __index_directory(index):
+    if index is None:
+        return 'all'
+    reserved = {'all', 'con', 'prn', 'aux', 'nul', *(f'com{i}' for i in range(1, 10)),
+                *(f'lpt{i}' for i in range(1, 10))}
+    if (0 < len(index) <= 240 and index.isascii() and index == index.lower()
+            and all(c.isalnum() or c in '-_.' for c in index)
+            and not index.startswith('.') and not index.endswith('.') and index.split('.')[0] not in reserved):
+        return index
+    raw = os.fsencode(index)
+    if len(raw) <= 120:
+        return '~' + raw.hex()
+    return '~h-' + hashlib.sha256(raw).hexdigest()
+
+
 def __symbol_dir(symbol: str) -> str:
-    index = 'all' if SPT_DATE is None else str(SPT_DATE)
+    index = __index_directory(SPT_INDEX)
     if layout == 'date':
         return os.path.join(__root, index, symbol)
     return os.path.join(__root, symbol, index)

@@ -1,9 +1,6 @@
 import os
 import sys
-from datetime import datetime
 from typing import Dict
-
-from spt._index import parse_index
 
 SPT = 'Swarm Prediction Tensors'
 
@@ -71,9 +68,7 @@ if __protocol not in ('temporal', 'static'):
 __objective = __cfg.get(':objective', 'regression')
 if __objective not in ('regression', 'classification'):
     raise ValueError(f'Unsupported learning objective {__objective!r}')
-index = os.getenv('SPT_DATE')
-SPT_DATE = None if index is None and __protocol == 'static' else parse_index(
-    index if index is not None else datetime.now().strftime('%Y%m%d'))
+SPT_INDEX = os.getenv('SPT_INDEX')
 for key in ('__xtrain_samples', '__xtrain_tail', '__xtrain_evaluation'):
     if key in __cfg:
         raise ValueError(f'{key} has been replaced by the split configuration')

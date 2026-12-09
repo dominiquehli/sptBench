@@ -1,6 +1,8 @@
 import torch
 from torch import nn
 
+from .. import neural
+
 
 class GRU(nn.Module):
 
@@ -15,3 +17,13 @@ class GRU(nn.Module):
 
     def flatten_parameters(self):
         self.gru.flatten_parameters()
+
+
+def __build(input_size, output_size, window=1, **params):
+    return GRU(input_size, output_size, **params)
+
+
+REGRESSION_MODELS = {
+    'GRU:32:1': neural(__build, hidden_size=32, num_layers=1),
+}
+CLASSIFICATION_MODELS = REGRESSION_MODELS

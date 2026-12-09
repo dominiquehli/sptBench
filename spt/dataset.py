@@ -9,13 +9,12 @@ import pandas as pd
 import torch
 
 from spt.task import xfunc
-from spt._classification import class_metadata
 from spt.split import split_records
 from spt.task.cfg import __mode, __protocol
 from spt.task.path import get_cluster_file, get_dataset_data_file, get_dataset_meta_file
-from spt.task.regression import CLASSES, CLUSTERS, FEATURES, FEATURES_ZFILL, SCHEMA_FEATURES, STEPS, TARGETS, WINDOWS
-from spt.task.regression import __xtrain_refit, __xtrain_split
-from spt.__xfunc__.regression.dataset import normalize
+from spt.task.train import CLASSES, CLUSTERS, FEATURES, FEATURES_ZFILL, SCHEMA_FEATURES, STEPS, TARGETS, WINDOWS
+from spt.task.train import __xtrain_refit, __xtrain_split
+from spt.__xfunc__.train.dataset import normalize
 
 
 __phases = (('train', 'train'), ('selection', 'selection'), ('validation', 'eval'))
@@ -138,7 +137,8 @@ def __temporal(symbol, records, split, meta):
     actual = __partition(meta, records, split, set(meta['label_keys']))
     prepare_args = {}
     if CLASSES is not None:
-        meta.update(class_metadata(CLASSES))
+        meta.update(objective='classification', classes=list(CLASSES),
+                    class_encoding={str(label): i for i, label in enumerate(CLASSES)})
         prepare_args['class_labels'] = records[TARGETS[0]]
     data = {}
     for step in STEPS:
@@ -183,7 +183,8 @@ def __static(records, split, meta):
         observed = observed[cols]
         counts = __class_counts({phase: labels.loc[keys, TARGETS[0]].to_numpy(dtype='int64')
                                  for phase, keys in actual.items()}, split)
-        meta.update(class_metadata(CLASSES), class_counts=counts)
+        meta.update(objective='classification', classes=list(CLASSES),
+                    class_encoding={str(label): i for i, label in enumerate(CLASSES)}, class_counts=counts)
     scaled, state = normalize(observed, observed.loc[actual['train']], [] if labels is not None else TARGETS)
     meta.update(state, fit_keys=actual['train'], features={'0': FEATURES})
     data = {0: {'w1': __static_tensors(scaled, actual, labels)}}

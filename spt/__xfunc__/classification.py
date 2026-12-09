@@ -2,8 +2,12 @@ import numpy as np
 from sklearn import metrics
 
 
-def log_loss(y_true, y_pred):
+def __log_loss(y_true, y_pred):
     return float(metrics.log_loss(y_true, y_pred, labels=np.arange(np.shape(y_pred)[1])))
+
+
+def log_loss(y_true, y_pred):
+    return __log_loss(y_true, y_pred)
 
 
 def __balanced_accuracy(y_true, predicted):
@@ -31,4 +35,4 @@ def classification_scores(y_true, probabilities):
     return dict(accuracy=metrics.accuracy_score(y_true, predicted),
                 balanced_accuracy=__balanced_accuracy(y_true, predicted),
                 macro_f1=__macro_f1(y_true, predicted, np.shape(probabilities)[1]),
-                log_loss=log_loss(y_true, probabilities))
+                log_loss=__log_loss(y_true, probabilities))

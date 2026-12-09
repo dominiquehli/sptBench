@@ -23,12 +23,12 @@ def __percent_errors(y_true, y_pred, eps):
     return np.abs((y_true - y_pred) / (np.abs(y_true) + eps))
 
 
-def mse(y_true, y_pred) -> float:
+def __mse(y_true, y_pred) -> float:
     y_true, y_pred = __arrays(y_true, y_pred)
     return float(np.mean((y_true - y_pred) ** 2))
 
 
-def mse_robust(y_true, y_pred, k=1):
+def __mse_robust(y_true, y_pred, k):
     y_true, y_pred = __arrays(y_true, y_pred)
     if isinstance(k, (bool, np.bool_)) or not isinstance(k, (int, np.integer)) or k < 0:
         raise ValueError('k must be a non-negative integer')
@@ -39,12 +39,20 @@ def mse_robust(y_true, y_pred, k=1):
     return float(np.mean(errors ** 2))
 
 
+def mse(y_true, y_pred) -> float:
+    return __mse(y_true, y_pred)
+
+
+def mse_robust(y_true, y_pred, k=1):
+    return __mse_robust(y_true, y_pred, k)
+
+
 def rmse(y_true, y_pred) -> float:
-    return float(np.sqrt(mse(y_true, y_pred)))
+    return float(np.sqrt(__mse(y_true, y_pred)))
 
 
 def rmse_robust(y_true, y_pred) -> float:
-    return float(np.sqrt(mse_robust(y_true, y_pred)))
+    return float(np.sqrt(__mse_robust(y_true, y_pred)))
 
 
 def tae(y_true, y_pred, trim=0.05):
